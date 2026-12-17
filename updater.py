@@ -22,7 +22,7 @@ import tempfile
 import time
 import urllib.request
 
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 REPO = "qtada2010/PC-CONTROLR"
 ASSET = "PC-CONTROLR.exe"
 LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
