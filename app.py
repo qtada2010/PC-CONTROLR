@@ -301,7 +301,7 @@ QGroupBox::title {
 
 /* ── الأزرار العامة (مسطّحة) ── */
 QPushButton {
-    padding: 9px 16px; border-radius: 9px; font-weight: 600;
+    padding: 7px 14px; border-radius: 9px; font-weight: 600;
     background: #1a1d24; color: #dfe4ec; border: 1px solid #2a2e39;
 }
 QPushButton:hover { background: #20242c; border-color: #383e4b; }
@@ -317,10 +317,13 @@ QPushButton#big {
 /* ── بلاطات الإجراءات: إطار ملوّن عند المرور (نمط جديد كلياً) ── */
 QPushButton#btnLock, QPushButton#btnApps,
 QPushButton#btnShutdown, QPushButton#btnRestart {
-    min-height: 66px; font-size: 15px; font-weight: 800;
+    min-width: 68px; max-width: 68px;
+    min-height: 68px; max-height: 68px;
+    border-radius: 34px; font-size: 26px; padding: 0;
     background: #15171c; color: #e8ebf2;
-    border: 1.5px solid #2a2e39; border-radius: 14px;
+    border: 2px solid #2a2e39;
 }
+QLabel#tileCap { color: #8b93a3; font-size: 12px; font-weight: 700; }
 QPushButton#btnLock:hover {
     border-color: #f59e0b; background: #1b1810; color: #fbbf24;
 }
@@ -340,6 +343,7 @@ QPushButton#btnShutdown:disabled, QPushButton#btnRestart:disabled {
 
 QPushButton#btnRefresh, QPushButton#primary {
     background: #10b981; color: #062018; border: none; font-weight: 800;
+    border-radius: 16px;
 }
 QPushButton#btnRefresh:hover, QPushButton#primary:hover { background: #34d399; }
 QPushButton#btnRefresh:pressed, QPushButton#primary:pressed { background: #059669; }
@@ -354,6 +358,7 @@ QPushButton#btnKill:pressed { background: #be123c; }
 QPushButton#btnKill:disabled { background: #2a151c; color: #6b3a45; border: none; }
 QPushButton#btnCancel {
     background: #242830; color: #cbd5e1; border: 1px solid #323845;
+    font-size: 13px; padding: 6px 13px;
 }
 QPushButton#btnCancel:hover { background: #2c313b; }
 QPushButton#btnCancel:disabled { background: #14161a; color: #4b5563; border: none; }
@@ -1968,28 +1973,37 @@ class ControllerWindow(BaseWindow):
         delay_row.addWidget(self.cancel_btn)
         root.addLayout(delay_row)
 
-        grid = QGridLayout()
-        grid.setSpacing(10)
-        self.lock_btn = QPushButton("🔒  إقفال الشاشة")
-        self.lock_btn.setObjectName("btnLock")
-        self.lock_btn.clicked.connect(self._lock)
-        grid.addWidget(self.lock_btn, 0, 0)
-
-        self.clean_btn = QPushButton("🧹  إغلاق كل التطبيقات")
-        self.clean_btn.setObjectName("btnApps")
-        self.clean_btn.clicked.connect(self._close_all)
-        grid.addWidget(self.clean_btn, 0, 1)
-
-        self.shutdown_btn = QPushButton("⏻  إيقاف التشغيل")
-        self.shutdown_btn.setObjectName("btnShutdown")
-        self.shutdown_btn.clicked.connect(lambda: self._power(False))
-        grid.addWidget(self.shutdown_btn, 1, 0)
-
-        self.restart_btn = QPushButton("🔄  إعادة التشغيل")
-        self.restart_btn.setObjectName("btnRestart")
-        self.restart_btn.clicked.connect(lambda: self._power(True))
-        grid.addWidget(self.restart_btn, 1, 1)
-        root.addLayout(grid)
+        # صف أزرار دائرية صغيرة + تعليقات أسفلها (نمط جديد)
+        actions = QHBoxLayout()
+        actions.setSpacing(26)
+        actions.addStretch(1)
+        for attr, emoji, cap_text, slot, obj in (
+            ("lock_btn", "🔒", "إقفال الشاشة", self._lock, "btnLock"),
+            ("clean_btn", "🧹", "إغلاق التطبيقات", self._close_all,
+             "btnApps"),
+            ("shutdown_btn", "⏻", "إيقاف التشغيل",
+             lambda: self._power(False), "btnShutdown"),
+            ("restart_btn", "🔄", "إعادة التشغيل",
+             lambda: self._power(True), "btnRestart"),
+        ):
+            col = QVBoxLayout()
+            col.setSpacing(6)
+            col.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            btn = QPushButton(emoji)
+            btn.setObjectName(obj)
+            btn.setFixedSize(68, 68)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setToolTip(cap_text)
+            btn.clicked.connect(slot)
+            setattr(self, attr, btn)
+            col.addWidget(btn, 0, Qt.AlignmentFlag.AlignHCenter)
+            cap = QLabel(cap_text)
+            cap.setObjectName("tileCap")
+            cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            col.addWidget(cap)
+            actions.addLayout(col)
+        actions.addStretch(1)
+        root.addLayout(actions)
 
         apps_box = QGroupBox("التطبيقات المفتوحة على التطبيق الآخر")
         card_glow(apps_box, "#10b981")
