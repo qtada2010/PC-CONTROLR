@@ -188,6 +188,15 @@ def test_gui() -> None:
     check("رسالة ترحيب عربية", "اربط" in ctrl.line_lbl.text(),
           ctrl.line_lbl.text())
 
+    # زر إعادة الاتصال + مانع النسخ المكرر
+    check("زر إعادة الاتصال موجود", hasattr(ctrl, "reconnect_btn"))
+    ctrl._reconnect()
+    pump(0.1)
+    check("إعادة اتصال بلا جهاز تعطي توجيهاً",
+          "لا يوجد جهاز" in ctrl.line_lbl.text(), ctrl.line_lbl.text())
+    check("مانع نسخة مكررة (تجاهل خارج ويندوز)",
+          app_mod._acquire_single_instance() is True)
+
     agent = app_mod.AgentWindow(lambda _r: None)
     agent.show()
     pump(0.5)
