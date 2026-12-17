@@ -301,6 +301,34 @@ def test_exit_protection() -> None:
           app_mod.EXIT_REQ.endswith("PC-CONTROLR-exit.req"))
 
 
+def test_rules() -> None:
+    print("\n[7] الحظر وحدود الوقت وقائمة التطبيقات")
+    procs = app_mod.list_processes()
+    check("قائمة التطبيقات فيها معرّفات واسم تنفيذ",
+          len(procs) > 0 and all("pid" in p and "proc" in p for p in procs),
+          f"n={len(procs)}")
+    pid = procs[0]["pid"]
+    result = app_mod.handle_command("block_app", {"pid": pid})
+    name = result.get("blocked")
+    check("تسجيل حظر تطبيق", bool(name), str(result))
+    rules = app_mod.handle_command("get_rules", {})
+    check("ظهور الحظر في القواعد", name in (rules.get("blocked") or []))
+    result = app_mod.handle_command("set_limit", {"pid": pid, "minutes": 30})
+    check("تحديد30 دقيقة", result.get("minutes") == 30, str(result))
+    rules = app_mod.handle_command("get_rules", {})
+    check("ظهور حد الوقت في القواعد", name in (rules.get("limits") or {}))
+    try:
+        app_mod.handle_command("set_limit", {"pid": pid, "minutes": 0})
+        check("رفض مدة0", False, "نُفذت!")
+    except app_mod.CommandError:
+        check("رفض مدة0", True)
+    app_mod.handle_command("remove_rule", {"name": name})
+    rules = app_mod.handle_command("get_rules", {})
+    check("إزالة القاعدتين معاً",
+          name not in (rules.get("blocked") or [])
+          and name not in (rules.get("limits") or {}))
+
+
 def main() -> int:
     print("PC-CONTROLR — اختبار شامل")
     print(f"النظام: {platform.platform()}")
@@ -310,6 +338,7 @@ def main() -> int:
     test_updater()
     test_protection()
     test_exit_protection()
+    test_rules()
     print(f"\nالنتيجة: {PASS} ناجح، {FAIL} فاشل")
     return 1 if FAIL else 0
 
