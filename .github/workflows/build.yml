@@ -45,10 +45,24 @@ jobs:
       - name: Build EXE
         shell: bash
         run: |
+          # تضمين مكتبات VC Runtime — بدونها يفشل الـEXE على أجهزة نظيفة
+          # بخطأ "Failed to load Python DLL"
+          PYDIR=$(python -c "import sys; print(sys.base_prefix)")
+          BINARGS=()
+          for dll in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
+            for p in "$PYDIR/$dll" "$WINDIR/System32/$dll"; do
+              if [ -f "$p" ]; then
+                BINARGS+=(--add-binary "$p;.")
+                break
+              fi
+            done
+          done
+          echo "VC DLLs: ${BINARGS[*]}"
           pyinstaller --noconfirm --clean --onefile --noconsole \
             --icon assets/icon.ico \
             --version-file version_info.txt \
             --add-data "assets/icon.png;assets" \
+            "${BINARGS[@]}" \
             --name PC-CONTROLR app.py 2>&1 | tee build-output.txt
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then

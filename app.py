@@ -26,6 +26,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -932,6 +933,13 @@ class ControllerWindow(BaseWindow):
         pair_btn.clicked.connect(self._pair_new)
         bar.addWidget(pair_btn)
 
+        self.reconnect_btn = QPushButton("🔄 إعادة الاتصال")
+        self.reconnect_btn.setObjectName("btnRefresh")
+        self.reconnect_btn.setToolTip(
+            "إعادة الاتصال بنفس الأرقام الحالية — دون طلب رقم جديد")
+        self.reconnect_btn.clicked.connect(self._reconnect)
+        bar.addWidget(self.reconnect_btn)
+
         remove_btn = QPushButton("🗑")
         remove_btn.setObjectName("btnGhost")
         remove_btn.setToolTip("حذف الجهاز المحدد من القائمة")
@@ -1053,6 +1061,21 @@ class ControllerWindow(BaseWindow):
     # ── مساعدات عامة ───────────────────────────────────────────────
     def _status(self, message: str) -> None:
         self.line_lbl.setText(f"[{time.strftime('%H:%M:%S')}] {message}")
+
+    def _reconnect(self) -> None:
+        """إعادة الاتصال بنفس الجهاز والرقم الحاليين — بلا رقم جديد."""
+        dev = self._current_device()
+        if not dev:
+            self._status("لا يوجد جهاز مربوط — اضغط «🔗 ربط برقم جديد» أولاً")
+            return
+        self._status("🔄 جاري إعادة الاتصال بنفس الرقم…")
+        try:
+            self.relay.bind(str(dev.get("session_id") or ""),
+                            str(dev.get("session_key") or ""))
+        except Exception as exc:  # noqa: BLE001
+            self._status(f"✘ {describe_error(exc)}")
+            return
+        self._ping()
 
     def _current_device(self) -> dict | None:
         data = self.device_combo.currentData()
@@ -1419,7 +1442,65 @@ def _install_error_hook() -> None:
         args.exc_type, args.exc_value, args.exc_traceback)))
 
 
+FOCUS_REQ = os.path.join(tempfile.gettempdir(), "PC-CONTROLR-focus.req")
+
+
+def _acquire_single_instance() -> bool:
+    """مُانع نسخ متعددة: إن كانت نسخة مفتوحة نطلب تركيزها ونخرج.
+
+    True = نحن النسخة الوحيدة (نكمل).
+    False = نسخة سابقة مفتوحة (طلبنا إظهارها ونخرج بصمت)."""
+    if os.name != "nt":
+        return True                    # الاختبارات/التطوير: بلا قفل
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.CreateMutexW(None, False, "Local\\PC-CONTROLR-Instance")
+        if k32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+            try:
+                with open(FOCUS_REQ, "w", encoding="utf-8") as fh:
+                    fh.write(str(os.getpid()))
+            except OSError:
+                pass
+            return False
+    except Exception:
+        return True                    # أي مشكلة بالقفل: لا نمنع التشغيل
+    return True
+
+
+def _start_focus_watcher(app, holder: dict) -> None:
+    """إن فُتحت نسخة ثانية: نُظهر ونُكبّر النافذة المفتوحة بدل نسخة جديدة."""
+    if os.name != "nt":
+        return
+    timer = QTimer(app)
+    timer.setInterval(1500)
+
+    def _check() -> None:
+        try:
+            if not os.path.exists(FOCUS_REQ):
+                return
+            os.remove(FOCUS_REQ)
+        except OSError:
+            return
+        win = holder.get("win")
+        if win is None:
+            return
+        try:
+            win.show()
+            if win.isMinimized():
+                win.showNormal()
+            win.raise_()
+            win.activateWindow()
+        except Exception:
+            sys.excepthook(*sys.exc_info())
+
+    timer.timeout.connect(_check)
+    timer.start()
+
+
 def main() -> int:
+    if not _acquire_single_instance():
+        return 0                        # نسخة مفتوحة: ركّزناها وخرجنا
     _install_error_hook()               # قبل أي شيء: صمت تام عند أي خطأ
     app = QApplication(sys.argv)
     app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
@@ -1458,6 +1539,7 @@ def main() -> int:
             sys.excepthook(*sys.exc_info())
     if holder["win"] is None:
         return 0                        # إغلاق صامت — لا نافذة خطأ
+    _start_focus_watcher(app, holder)
     return app.exec()
 
 
