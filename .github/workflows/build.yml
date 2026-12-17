@@ -1,0 +1,47 @@
+name: Build EXE
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run tests
+        run: python tests/smoke_test.py
+
+      - name: Build EXE
+        run: pyinstaller --noconfirm --clean --onefile --noconsole --name PC-CONTROLR app.py
+
+      - name: Upload to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="${{ github.ref_name }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/PC-CONTROLR.exe --clobber
+          else
+            gh release create "$tag" dist/PC-CONTROLR.exe \
+              --title "PC-CONTROLR $tag" \
+              --notes "حمّل ملف PC-CONTROLR.exe وشغّله على الجهازين ثم اربطهما برمز 6 أرقام."
+          fi

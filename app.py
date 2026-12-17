@@ -1,19 +1,20 @@
 # -*- coding: utf-8 -*-
 """
-PC-CONTROLR — تطبيق بسيط للتحكم بجهاز كمبيوتر آخر (نمط Family Link)
-====================================================================
-شغّل نفس الملف على الجهازين واختر الدور:
+PC-CONTROLR — تطبيق التحكم بجهاز كمبيوتر آخر عبر الإنترنت
+============================================================
+(تحميل EXE جاهز من GitHub Releases — بدون أي إعداد)
 
-  🖥️  جهاز يُتحكم به  — يعرض رمز اتصال من 6 أرقام ويستقبل الأوامر
-  🖱️  جهاز التحكم      — يبحث عن الجهاز تلقائياً ويعرض أزراراً كبيرة
+على الجهازين شغّل نفس الملف واختر الدور:
+  🖥️  جهاز يُتحكم به  — يعرض رمز 6 أرقام ويستقبل الأوامر (اتركه مفتوحاً)
+  🖱️  جهاز التحكم      — ادخل الرمز مرة واحدة ويصبح الاتصال دائماً
 
-لا يحتاج أي إعداد: بدون منافذ أو كلمات مرور أو جدار حماية يدوي.
+يعمل من أي دولة وشبكة: اتصال خروج فقط لخوادم MQTT عامة —
+لا فتح منافذ، لا توجيه راوتر، لا برامج إضافية.
 """
 
 from __future__ import annotations
 
 import csv
-import hmac
 import io
 import json
 import locale
@@ -22,30 +23,26 @@ import platform
 import queue
 import secrets
 import socket
-import socketserver
 import subprocess
 import sys
 import threading
 import time
-import traceback
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
-    QInputDialog, QLabel, QMenu, QMessageBox,
-    QPushButton, QSpinBox, QSystemTrayIcon, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QWidget,
+    QInputDialog, QLabel, QMenu, QMessageBox, QPushButton, QSpinBox,
+    QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 import protocol
-from protocol import DISCOVERY_MAGIC, DISCOVERY_PORT, PORT
+from protocol import describe_error, format_code, new_code
 
 IS_WINDOWS = platform.system() == "Windows"
 CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
 SETTINGS_NAME = "PC-CONTROLR-settings.json"
 
-# العمليات التي لا يُسمح بإغلاقها أبداً
 PROTECTED_IMAGES = {
     "system", "registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe",
     "services.exe", "lsass.exe", "lsm.exe", "svchost.exe", "dwm.exe",
@@ -62,7 +59,7 @@ QLabel#header { font-size: 17px; font-weight: bold; }
 QLabel#hint { color: #6b7785; font-size: 12px; }
 QLabel#status { font-size: 15px; font-weight: bold; padding: 6px 2px; }
 QLabel#code {
-    font-size: 42px; font-weight: bold; font-family: Consolas, monospace;
+    font-size: 44px; font-weight: bold; font-family: Consolas, monospace;
     background: #f4f7fb; border: 2px dashed #9db8e8; border-radius: 12px;
     padding: 14px; color: #1c3d7a; selection-background-color: #2f6fed;
 }
@@ -77,17 +74,18 @@ QPushButton {
 }
 QPushButton:hover { background: #e2e9f2; }
 QPushButton:pressed { background: #d4dde9; }
-QPushButton:disabled { color: #9aa5b1; background: #f4f6f9; }
 QPushButton#big {
     font-size: 15px; font-weight: bold; padding: 16px; min-height: 58px;
     background: #2f6fed; color: white; border-color: #2f6fed;
 }
 QPushButton#big:hover { background: #255cd4; }
+QPushButton#big:disabled { background: #dfe6ee; color: #9aa5b1; border-color: #d5dce4; }
 QPushButton#danger {
     font-size: 15px; font-weight: bold; padding: 16px; min-height: 58px;
     background: #fdecea; color: #a4271d; border-color: #f0b7b2;
 }
 QPushButton#danger:hover { background: #fadbd8; }
+QPushButton#danger:disabled { background: #f2f4f6; color: #9aa5b1; border-color: #dfe4ea; }
 QPushButton#role {
     font-size: 16px; font-weight: bold; padding: 26px; min-height: 70px;
     background: white; border: 2px solid #2f6fed; color: #1c3d7a;
@@ -95,6 +93,7 @@ QPushButton#role {
 QPushButton#role:hover { background: #eef4ff; }
 QPushButton#primary { background: #2f6fed; color: white; border-color: #2f6fed; font-weight: bold; }
 QPushButton#primary:hover { background: #255cd4; }
+QPushButton:disabled { color: #9aa5b1; background: #f4f6f9; }
 QLineEdit, QSpinBox, QComboBox {
     padding: 7px 10px; border: 1px solid #c7d0da; border-radius: 8px;
     background: white; min-height: 20px;
@@ -132,6 +131,13 @@ def load_settings() -> dict:
         SETTINGS = data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         SETTINGS = {}
+    # إزالة أجهزة الإصدار القديم (لم تعد صالحة)
+    devices = SETTINGS.get("devices")
+    if isinstance(devices, list):
+        SETTINGS["devices"] = [d for d in devices
+                               if isinstance(d, dict) and d.get("session_id")]
+    else:
+        SETTINGS["devices"] = []
     return SETTINGS
 
 
@@ -143,20 +149,11 @@ def save_settings() -> None:
         pass
 
 
-def new_code() -> str:
-    return f"{secrets.randbelow(1_000_000):06d}"
-
-
-def format_code(code: str) -> str:
-    code = (code or "").strip()
-    return f"{code[:3]} {code[3:6]}" if len(code) == 6 else code
-
-
 load_settings()
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  الأيقونة والخردل (System Tray)
+#  الأيقونة والخردل
 # ═══════════════════════════════════════════════════════════════════════
 def make_app_icon() -> QIcon:
     pix = QPixmap(64, 64)
@@ -177,7 +174,6 @@ def make_app_icon() -> QIcon:
 
 
 def create_tray(owner: QWidget, on_open, on_quit):
-    """أيقونة في خردل ويندوز: نقر يفتح النافذة، وقائمة يمين فيها «خروج»."""
     try:
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return None
@@ -203,10 +199,10 @@ def create_tray(owner: QWidget, on_open, on_quit):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  أوامر التنفيذ على الجهاز المُتحكَّم به
+#  أوامر التنفيذ على الجهاز المُتحكَّم به (ويندوز)
 # ═══════════════════════════════════════════════════════════════════════
 class CommandError(Exception):
-    """خطأ متوقع أثناء تنفيذ أمر — رسالته مناسبة للمستخدم."""
+    pass
 
 
 def _decode(data: bytes) -> str:
@@ -289,7 +285,7 @@ def list_processes() -> list[dict]:
                 continue
             procs.append({"name": row[0].strip(), "pid": int(row[1]),
                           "session": row[2].strip(), "mem": row[4].strip()})
-    else:  # بديل لينكس للاختبار والتطوير
+    else:
         code, out, err = _run(["ps", "-eo", "pid=,comm=,rss="])
         if code != 0:
             raise CommandError(f"تعذر جلب قائمة التطبيقات: {(err or out).strip()}")
@@ -371,181 +367,6 @@ def handle_command(cmd: str, params: dict) -> dict:
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  خدمة الوكيل: خادم الأوامر (TCP) + البحث التلقائي (UDP)
-# ═══════════════════════════════════════════════════════════════════════
-_FAIL_LOCK = threading.Lock()
-_FAILURES: dict[str, list] = {}
-
-
-def _record_failure(ip: str) -> None:
-    now = time.time()
-    with _FAIL_LOCK:
-        entry = _FAILURES.get(ip)
-        if entry is None or now - entry[1] > 300:
-            _FAILURES[ip] = [1, now]
-        else:
-            entry[0] += 1
-
-
-def _is_banned(ip: str) -> bool:
-    now = time.time()
-    with _FAIL_LOCK:
-        entry = _FAILURES.get(ip)
-        if entry is None:
-            return False
-        if now - entry[1] > 300:
-            del _FAILURES[ip]
-            return False
-        return entry[0] >= 10
-
-
-def _clear_failures(ip: str) -> None:
-    with _FAIL_LOCK:
-        _FAILURES.pop(ip, None)
-
-
-class AgentHandler(socketserver.BaseRequestHandler):
-    def _reply(self, ok: bool, error: str | None = None, data: dict | None = None) -> None:
-        resp: dict = {"ok": ok}
-        if ok:
-            resp["data"] = data if data is not None else {}
-        else:
-            resp["error"] = error or "خطأ"
-        try:
-            protocol.send_msg(self.request, resp)
-        except OSError:
-            pass
-
-    def handle(self) -> None:
-        svc: AgentService = self.server.service  # type: ignore[attr-defined]
-        ip = self.client_address[0]
-        try:
-            self.request.settimeout(20)
-            msg = protocol.read_msg(self.request)
-        except Exception:
-            return
-        if msg is None:
-            return
-        cmd = str(msg.get("cmd") or "")
-        if _is_banned(ip):
-            self._reply(False, "تم الحظر مؤقتاً — محاولات كثيرة")
-            return
-        auth = str(msg.get("auth") or "")
-        if not auth.isascii() or not hmac.compare_digest(auth, protocol.auth_hash(svc.code)):
-            _record_failure(ip)
-            svc.emit(f"⚠ محاولة ربط خاطئة من {ip}")
-            self._reply(False, "الرمز غير صحيح")
-            return
-        _clear_failures(ip)
-        try:
-            data = handle_command(cmd, msg)
-        except CommandError as exc:
-            svc.emit(f"✘ {cmd}: {exc}")
-            self._reply(False, str(exc))
-            return
-        except Exception as exc:
-            svc.emit(f"✘ {cmd}: خطأ داخلي {exc}")
-            traceback.print_exc()
-            self._reply(False, f"خطأ داخلي: {exc}")
-            return
-        svc.note_action(cmd)
-        self._reply(True, data=data)
-
-
-class _TCPServer(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True
-    daemon_threads = True
-
-
-class AgentService:
-    """يخدم أوامر التحكم ويعلن عن نفسه للبحث التلقائي."""
-
-    def __init__(self, code: str, emit, port: int = PORT,
-                 discovery_port: int = DISCOVERY_PORT):
-        self.code = code
-        self.emit = emit                    # emit(msg) — آمن من أي خيط
-        self.requested_port = port
-        self.discovery_port = discovery_port
-        self.port: int | None = None
-        self.running = False
-        self._tcp: _TCPServer | None = None
-        self._tcp_thread: threading.Thread | None = None
-        self._udp_thread: threading.Thread | None = None
-        self._stop_udp = threading.Event()
-
-    def start(self) -> None:
-        if self.running:
-            return
-        last_err: OSError | None = None
-        for port in range(self.requested_port, self.requested_port + 10):
-            try:
-                srv = _TCPServer(("0.0.0.0", port), AgentHandler)
-                srv.service = self  # type: ignore[attr-defined]
-                self._tcp = srv
-                self.port = port
-                break
-            except OSError as exc:
-                last_err = exc
-        if self._tcp is None:
-            raise CommandError(f"لا يمكن فتح المنفذ: {last_err}")
-        self.running = True
-        self._stop_udp.clear()
-        self._tcp_thread = threading.Thread(target=self._tcp.serve_forever, daemon=True)
-        self._tcp_thread.start()
-        self._udp_thread = threading.Thread(target=self._udp_loop, daemon=True)
-        self._udp_thread.start()
-        self.emit(f"🟢 الخادم يعمل — الرمز {format_code(self.code)}")
-
-    def stop(self) -> None:
-        if not self.running:
-            return
-        self.running = False
-        self._stop_udp.set()
-        if self._tcp is not None:
-            self._tcp.shutdown()
-            self._tcp.server_close()
-            self._tcp = None
-        if self._tcp_thread is not None:
-            self._tcp_thread.join(timeout=5)
-            self._tcp_thread = None
-        self.emit("🔴 تم إيقاف الخادم")
-
-    def note_action(self, cmd: str) -> None:
-        names = {"ping": "فحص الاتصال", "lock": "قفل الشاشة",
-                 "shutdown": "إيقاف التشغيل", "restart": "إعادة التشغيل",
-                 "cancel": "إلغاء الإيقاف", "list_processes": "عرض التطبيقات",
-                 "kill": "إغلاق تطبيق", "close_user_apps": "إغلاق كل التطبيقات"}
-        self.emit(f"✔ تم تنفيذ: {names.get(cmd, cmd)}")
-
-    def _udp_loop(self) -> None:
-        try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("0.0.0.0", self.discovery_port))
-        except OSError:
-            return  # منفذ البحث مستخدم — الإضافة اليدوية تعمل دائماً
-        sock.settimeout(0.8)
-        while not self._stop_udp.is_set():
-            try:
-                data, addr = sock.recvfrom(1024)
-            except (socket.timeout, TimeoutError):
-                continue
-            except OSError:
-                break
-            if data.strip() == DISCOVERY_MAGIC:
-                reply = json.dumps({
-                    "app": "PC-CONTROLR",
-                    "name": socket.gethostname(),
-                    "port": self.port or PORT,
-                }, ensure_ascii=False).encode("utf-8")
-                try:
-                    sock.sendto(reply, addr)
-                except OSError:
-                    pass
-        sock.close()
-
-
-# ═══════════════════════════════════════════════════════════════════════
 #  النافذة الأساسية (الخردل + تغيير الدور)
 # ═══════════════════════════════════════════════════════════════════════
 class BaseWindow(QWidget):
@@ -580,7 +401,7 @@ class BaseWindow(QWidget):
             save_settings()
             self._switch_role_cb(None)
 
-    def _real_close(self) -> None:  # يُستدعى عند الإغلاق الفعلي فقط
+    def _real_close(self) -> None:
         pass
 
     def closeEvent(self, event) -> None:  # noqa: N802
@@ -603,7 +424,7 @@ class BaseWindow(QWidget):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  نافذة اختيار الدور (أول تشغيل)
+#  نافذة اختيار الدور
 # ═══════════════════════════════════════════════════════════════════════
 class RoleWindow(QWidget):
     def __init__(self, choose_cb):
@@ -620,14 +441,16 @@ class RoleWindow(QWidget):
         root.addWidget(title)
         root.addSpacing(8)
 
-        btn_agent = QPushButton("🖥️  جهاز يُتحكم به\nشغّله على الجهاز الثاني ثم اتركه مفتوحاً")
+        btn_agent = QPushButton(
+            "🖥️  جهاز يُتحكم به\nشغّله على الجهاز الثاني ثم اتركه مفتوحاً")
         btn_agent.setObjectName("role")
         btn_agent.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_agent.clicked.connect(lambda: self._choose_cb("agent"))
         root.addWidget(btn_agent)
         root.addSpacing(10)
 
-        btn_ctrl = QPushButton("🖱️  جهاز التحكم\nأنا أتحكم بجهاز آخر من هنا")
+        btn_ctrl = QPushButton(
+            "🖱️  جهاز التحكم\nأنا أتحكم بجهاز آخر من هنا")
         btn_ctrl.setObjectName("role")
         btn_ctrl.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_ctrl.clicked.connect(lambda: self._choose_cb("controller"))
@@ -640,47 +463,38 @@ class RoleWindow(QWidget):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  نافذة الجهاز المُتحكَّم به (الدور: agent)
+#  الجهاز المُتحكَّم به (agent)
 # ═══════════════════════════════════════════════════════════════════════
 class AgentWindow(BaseWindow):
     tray_title = "PC-CONTROLR — جهاز يُتحكم به"
-    tray_message = "البرنامج يعمل في الخردل والخادم مستمر.\nقائمة يمين ← «خروج» للإغلاق الفعلي."
+    tray_message = "البرنامج يعمل في الخردل والاتصال مستمر.\nقائمة يمين ← «خروج» للإغلاق الفعلي."
 
     def __init__(self, switch_role_cb):
         super().__init__(switch_role_cb)
         self.setWindowTitle("PC-CONTROLR — جهاز يُتحكم به")
-        self.resize(560, 520)
+        self.resize(560, 540)
         self.setMinimumWidth(480)
 
+        # تجهيز الرمز والمعرّف والجلسة
         if not SETTINGS.get("code"):
             SETTINGS["code"] = new_code()
-            save_settings()
-        self._ui_q: queue.Queue = queue.Queue()
-        self.service = AgentService(
-            code=SETTINGS["code"], emit=self._enqueue,
-            port=int(SETTINGS.get("port", PORT)),
-        )
+        if not SETTINGS.get("agent_id"):
+            SETTINGS["agent_id"] = secrets.token_hex(8)
+        if not isinstance(SETTINGS.get("session"), dict):
+            SETTINGS["session"] = protocol.new_session()
+        save_settings()
 
+        self._ui_q: queue.Queue = queue.Queue()
+        self.relay = None
         self._build_ui()
-        self._refresh_addr()
+        self._start_relay()
+        if self.bus.connected:
+            self._enqueue_conn(True)
 
         self._drain_timer = QTimer(self)
         self._drain_timer.setInterval(100)
         self._drain_timer.timeout.connect(self._drain)
         self._drain_timer.start()
-
-        self._addr_timer = QTimer(self)
-        self._addr_timer.setInterval(5000)
-        self._addr_timer.timeout.connect(self._refresh_addr)
-        self._addr_timer.start()
-
-        try:
-            self.service.start()
-            self._refresh_addr()
-        except CommandError as exc:
-            self.status_lbl.setText(f"🔴 {exc}")
-            self.status_lbl.setStyleSheet("color:#c62828;")
-            QMessageBox.critical(self, "تعذر تشغيل الخادم", str(exc))
 
     # ── الواجهة ────────────────────────────────────────────────────
     def _build_ui(self) -> None:
@@ -690,7 +504,8 @@ class AgentWindow(BaseWindow):
         header.setObjectName("header")
         root.addWidget(header)
         hint = QLabel(
-            "اترك هذه النافذة مفتوحة. من جهاز التحكم اضغط «🔎 بحث» ثم أدخل هذا الرمز.")
+            "اترك هذه النافذة مفتوحة. من جهاز التحكم اضغط «🔗 ربط برقم جديد» "
+            "وأدخل هذا الرمز — يعمل عبر الإنترنت تلقائياً بلا أي إعداد.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
         root.addWidget(hint)
@@ -713,23 +528,17 @@ class AgentWindow(BaseWindow):
         copy_btn.clicked.connect(self._copy_code)
         copy_row.addWidget(copy_btn)
         new_code_btn = QPushButton("🔄 رمز جديد")
-        new_code_btn.setToolTip("أنشئ رمزاً جديداً وألغِ صلاحية الرمز القديم")
+        new_code_btn.setToolTip("رمز جديد + إلغاء ارتباط كل الأجهزة السابقة")
         new_code_btn.clicked.connect(self._regen_code)
         copy_row.addWidget(new_code_btn)
         copy_row.addStretch(1)
         root.addLayout(copy_row)
         root.addSpacing(6)
 
-        self.addr_lbl = QLabel("")
-        self.addr_lbl.setObjectName("hint")
-        self.addr_lbl.setWordWrap(True)
-        self.addr_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(self.addr_lbl)
-
-        self.status_lbl = QLabel("⏳ جاري التشغيل...")
-        self.status_lbl.setObjectName("status")
-        self.status_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(self.status_lbl)
+        self.net_lbl = QLabel("🔁 جاري الاتصال بالإنترنت...")
+        self.net_lbl.setObjectName("status")
+        self.net_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self.net_lbl)
 
         self.action_lbl = QLabel("آخر إجراء: —")
         self.action_lbl.setObjectName("line")
@@ -749,44 +558,89 @@ class AgentWindow(BaseWindow):
         bottom.addWidget(quit_btn)
         root.addLayout(bottom)
 
-    # ── مساعدات ────────────────────────────────────────────────────
+    # ── خدمة الاتصال ───────────────────────────────────────────────
+    def _start_relay(self) -> None:
+        if self.relay is not None:
+            try:
+                self.relay.bus.stop()
+            except Exception:
+                pass
+        self.bus = protocol.new_bus()
+        self.relay = protocol.Relay(self.bus)
+        self.relay.on_conn = self._enqueue_conn
+        self.relay.set_cmd_handler(self._run_command)
+        self.relay.serve(
+            code=SETTINGS["code"],
+            agent_id=SETTINGS["agent_id"],
+            session=SETTINGS["session"],
+            name=socket.gethostname(),
+            on_probe=lambda: self._enqueue("📩 وصل طلب ربط — انتظر رسالة النجاح في جهاز التحكم"),
+        )
+
+    def _run_command(self, cmd: str, params: dict) -> dict:
+        data = handle_command(cmd, params)
+        names = {"ping": "فحص الاتصال", "lock": "قفل الشاشة",
+                 "shutdown": "إيقاف التشغيل", "restart": "إعادة التشغيل",
+                 "cancel": "إلغاء الإيقاف", "list_processes": "عرض التطبيقات",
+                 "kill": "إغلاق تطبيق", "close_user_apps": "إغلاق كل التطبيقات"}
+        self._enqueue(f"✔ {names.get(cmd, cmd)}")
+        return data
+
+    # ── مساعدات الواجهة ────────────────────────────────────────────
     def _enqueue(self, message: str) -> None:
-        self._ui_q.put(message)
+        self._ui_q.put(("log", message, None))
+
+    def _enqueue_conn(self, ok: bool) -> None:
+        self._ui_q.put(("conn", ok, None))
 
     def _drain(self) -> None:
         while True:
             try:
-                line = self._ui_q.get_nowait()
+                kind, a, b = self._ui_q.get_nowait()
             except queue.Empty:
                 break
-            self.action_lbl.setText(f"[{time.strftime('%H:%M:%S')}] {line}")
-
-    def _refresh_addr(self) -> None:
-        ips = protocol.local_ips()
-        self.addr_lbl.setText(
-            "عنوان هذا الجهاز: " + ("، ".join(ips) if ips else "غير متصل بالشبكة"))
-        if self.service.running:
-            self.status_lbl.setText("🟢 الخادم يعمل — في انتظار الاتصال")
-            self.status_lbl.setStyleSheet("color:#1a7f37;")
+            if kind == "log":
+                self.action_lbl.setText(
+                    f"[{time.strftime('%H:%M:%S')}] {a}")
+            elif kind == "conn":
+                if a:
+                    self.net_lbl.setText("🌐 متصل بالإنترنت — في انتظار الأوامر")
+                    self.net_lbl.setStyleSheet("color:#1a7f37;")
+                else:
+                    self.net_lbl.setText("🔁 يعيد الاتصال بالإنترنت...")
+                    self.net_lbl.setStyleSheet("color:#b26a00;")
 
     def _copy_code(self) -> None:
         QApplication.clipboard().setText(SETTINGS["code"])
         self._enqueue("📋 تم نسخ الرمز")
 
     def _regen_code(self) -> None:
+        answer = QMessageBox.question(
+            self, "رمز جديد",
+            "إنشاء رمز جديد سيلغي ارتباط كل الأجهزة الحالية.\n"
+            "هل تريد المتابعة؟",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
         SETTINGS["code"] = new_code()
+        SETTINGS["session"] = protocol.new_session()
         save_settings()
-        self.service.code = SETTINGS["code"]
         self.code_lbl.setText(format_code(SETTINGS["code"]))
-        self._enqueue("🔄 تم إنشاء رمز جديد — الرمز القديم لم يعد صالحاً")
+        self._start_relay()
+        self._enqueue("🔄 تم إنشاء رمز جديد — الأجهزة القديمة تحتاج ربطاً جديداً")
 
     def _real_close(self) -> None:
-        self.service.stop()
+        try:
+            if self.relay is not None:
+                self.relay.bus.stop()
+        except Exception:
+            pass
         save_settings()
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  نافذة جهاز التحكم (الدور: controller)
+#  جهاز التحكم (controller)
 # ═══════════════════════════════════════════════════════════════════════
 class ControllerWindow(BaseWindow):
     tray_title = "PC-CONTROLR — جهاز التحكم"
@@ -803,6 +657,14 @@ class ControllerWindow(BaseWindow):
         self._ping_inflight = False
         self._refreshing = False
         self._devices: list[dict] = list(SETTINGS.get("devices") or [])
+
+        self.bus = protocol.new_bus()
+        self.relay = protocol.Relay(self.bus)
+        self.relay.on_conn = lambda ok: self._ui_q.put(("conn", ok, None))
+        self.relay.on_status = lambda ok: self._ui_q.put(("status", ok, None))
+        self.relay.on_event = lambda text: self._ui_q.put(("event", text, None))
+        if self.bus.connected:
+            self._ui_q.put(("conn", True, None))
 
         self._build_ui()
         self._rebuild_combo(select_first=True)
@@ -825,23 +687,17 @@ class ControllerWindow(BaseWindow):
         header.setObjectName("header")
         root.addWidget(header)
 
-        # شريط الجهاز
         bar = QHBoxLayout()
         self.device_combo = QComboBox()
         self.device_combo.setMinimumWidth(240)
         self.device_combo.currentIndexChanged.connect(self._on_device_changed)
         bar.addWidget(self.device_combo, stretch=1)
 
-        search_btn = QPushButton("🔎 بحث")
-        search_btn.setObjectName("primary")
-        search_btn.setToolTip("ابحث تلقائياً عن أجهزة PC-CONTROLR على نفس الشبكة")
-        search_btn.clicked.connect(self._search)
-        bar.addWidget(search_btn)
-
-        manual_btn = QPushButton("➕ إضافة بالعنوان")
-        manual_btn.setToolTip("أضف جهازاً بكتابة عنوانه مباشرة (عبر الإنترنت)")
-        manual_btn.clicked.connect(self._add_manual)
-        bar.addWidget(manual_btn)
+        pair_btn = QPushButton("🔗 ربط برقم جديد")
+        pair_btn.setObjectName("primary")
+        pair_btn.setToolTip("أدخل الرمز ال6 أرقام الظاهر على الجهاز الآخر — مرة واحدة فقط")
+        pair_btn.clicked.connect(self._pair_new)
+        bar.addWidget(pair_btn)
 
         remove_btn = QPushButton("🗑")
         remove_btn.setToolTip("حذف الجهاز المحدد من القائمة")
@@ -849,13 +705,15 @@ class ControllerWindow(BaseWindow):
         bar.addWidget(remove_btn)
         root.addLayout(bar)
 
-        # الحالة
+        self.net_lbl = QLabel("🔁 جاري الاتصال بالإنترنت...")
+        self.net_lbl.setObjectName("hint")
+        root.addWidget(self.net_lbl)
+
         self.status_lbl = QLabel("● لا يوجد جهاز مربوط")
         self.status_lbl.setObjectName("status")
         self.status_lbl.setStyleSheet("color:#6b7785;")
         root.addWidget(self.status_lbl)
 
-        # التأخير + إلغاء الإيقاف
         delay_row = QHBoxLayout()
         delay_row.addWidget(QLabel("سيُنفّذ الإيقاف/الإعادة بعد:"))
         self.delay_spin = QSpinBox()
@@ -869,7 +727,6 @@ class ControllerWindow(BaseWindow):
         delay_row.addWidget(self.cancel_btn)
         root.addLayout(delay_row)
 
-        # الأزرار الكبيرة
         grid = QGridLayout()
         grid.setSpacing(10)
         self.lock_btn = QPushButton("🔒  إقفال الشاشة")
@@ -893,7 +750,6 @@ class ControllerWindow(BaseWindow):
         grid.addWidget(self.restart_btn, 1, 1)
         root.addLayout(grid)
 
-        # التطبيقات
         apps_box = QGroupBox("التطبيقات المفتوحة على الجهاز الآخر")
         apps = QVBoxLayout(apps_box)
         tools = QHBoxLayout()
@@ -913,7 +769,7 @@ class ControllerWindow(BaseWindow):
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.setMinimumHeight(180)
+        self.table.setMinimumHeight(170)
         apps.addWidget(self.table)
 
         kill_row = QHBoxLayout()
@@ -925,8 +781,8 @@ class ControllerWindow(BaseWindow):
         apps.addLayout(kill_row)
         root.addWidget(apps_box, stretch=1)
 
-        # سطر الحالة الأخير
-        self.line_lbl = QLabel("جاهز — ابحث عن جهازك لبدء التحكم")
+        self.line_lbl = QLabel(
+            "اربط جهازاً بالرمز ال6 أرقام لبدء التحكم — يعمل عبر الإنترنت من أي مكان.")
         self.line_lbl.setObjectName("line")
         self.line_lbl.setWordWrap(True)
         root.addWidget(self.line_lbl)
@@ -949,7 +805,7 @@ class ControllerWindow(BaseWindow):
         for widget in self._control_widgets:
             widget.setEnabled(False)
 
-    # ── الأجهزة والاتصال ───────────────────────────────────────────
+    # ── مساعدات عامة ───────────────────────────────────────────────
     def _status(self, message: str) -> None:
         self.line_lbl.setText(f"[{time.strftime('%H:%M:%S')}] {message}")
 
@@ -957,15 +813,16 @@ class ControllerWindow(BaseWindow):
         data = self.device_combo.currentData()
         return data if isinstance(data, dict) else None
 
-    def _rebuild_combo(self, select_first: bool = False, select_host: str | None = None):
+    def _rebuild_combo(self, select_first: bool = False,
+                       select_session: str | None = None) -> None:
         self.device_combo.blockSignals(True)
         self.device_combo.clear()
         for dev in self._devices:
-            self.device_combo.addItem(f"{dev.get('name')}  ({dev.get('host')})", dev)
+            self.device_combo.addItem(f"{dev.get('name')}", dev)
         index = -1
-        if select_host:
+        if select_session:
             for i, dev in enumerate(self._devices):
-                if dev.get("host") == select_host:
+                if dev.get("session_id") == select_session:
                     index = i
                     break
         elif select_first and self._devices:
@@ -989,6 +846,7 @@ class ControllerWindow(BaseWindow):
             self.status_lbl.setStyleSheet("color:#6b7785;")
             self._set_controls(False)
             return
+        self.relay.bind(str(dev["session_id"]), str(dev["session_key"]))
         self.status_lbl.setText("● … جاري الفحص")
         self.status_lbl.setStyleSheet("color:#6b7785;")
         self._set_controls(False)
@@ -1003,7 +861,7 @@ class ControllerWindow(BaseWindow):
             try:
                 result = fn()
             except Exception as exc:  # noqa: BLE001
-                self._ui_q.put(("err", protocol.describe_error(exc), on_err))
+                self._ui_q.put(("err", describe_error(exc), on_err))
                 return
             self._ui_q.put(("ok", result, on_ok))
 
@@ -1012,51 +870,69 @@ class ControllerWindow(BaseWindow):
     def _drain(self) -> None:
         while True:
             try:
-                kind, payload, callback = self._ui_q.get_nowait()
+                kind, a, b = self._ui_q.get_nowait()
             except queue.Empty:
                 break
             try:
-                if callback is not None:
-                    callback(payload)
+                if kind == "ok":
+                    if b:
+                        b(a)
                 elif kind == "err":
-                    self._status(f"✘ {payload}")
+                    if b:
+                        b(a)
+                    else:
+                        self._status(f"✘ {a}")
+                elif kind == "conn":
+                    self.net_lbl.setText(
+                        "🌐 متصل بالإنترنت" if a else "🔁 يعيد الاتصال بالإنترنت...")
+                    self.net_lbl.setStyleSheet(
+                        "color:#1a7f37;" if a else "color:#b26a00;")
+                elif kind == "status":
+                    if a:
+                        if self._online is not True:
+                            self._set_online(True, {"hostname": None})
+                    else:
+                        if self._online is not False:
+                            self._set_online(False,
+                                              "الجهاز غير متصل بالإنترنت")
+                elif kind == "event":
+                    self._status(f"📱 {a}")
             except Exception as exc:  # noqa: BLE001
                 self._status(f"✘ {exc}")
 
-    def _conn(self) -> tuple | None:
-        dev = self._current_device()
-        if dev is None:
+    def _conn_ready(self) -> bool:
+        if self._current_device() is None:
             QMessageBox.information(self, "جهاز التحكم",
-                                    "لم يتم ربط جهاز بعد — اضغط «🔎 بحث» أولاً.")
-            return None
-        return (str(dev.get("host")), int(dev.get("port") or PORT),
-                str(dev.get("code") or ""))
+                                    "لم يتم ربط جهاز بعد — اضغط «🔗 ربط برقم جديد».")
+            return False
+        return True
 
     def _ping(self, silent: bool = False) -> None:
         if self._ping_inflight:
             return
-        conn = self._conn() if not silent else None
-        if not silent and conn is None:
+        dev = self._current_device()
+        if dev is None:
+            if not silent:
+                self._conn_ready()
             return
-        if silent:
-            dev = self._current_device()
-            if dev is None:
-                return
-            conn = (str(dev.get("host")), int(dev.get("port") or PORT),
-                    str(dev.get("code") or ""))
-        host, port, code = conn
         self._ping_inflight = True
-        self._async(lambda: protocol.call(host, port, code, "ping", timeout=5),
+        self._async(lambda: self.relay.request("ping", timeout=6),
                     on_ok=lambda data: self._ping_done(True, data),
                     on_err=lambda msg: self._ping_done(False, msg))
 
     def _ping_done(self, ok, info) -> None:
         self._ping_inflight = False
+        self._set_online(ok, info)
+
+    def _set_online(self, ok, info) -> None:
         was = self._online
         self._online = ok
         if ok:
-            name = str(info.get("hostname") or "الجهاز")
-            user = str(info.get("user") or "")
+            name = None
+            if isinstance(info, dict):
+                name = info.get("hostname")
+            name = name or (self._current_device() or {}).get("name") or "الجهاز"
+            user = (info or {}).get("user") if isinstance(info, dict) else None
             self.status_lbl.setText(f"● متصل — {name}" + (f" ({user})" if user else ""))
             self.status_lbl.setStyleSheet("color:#1a7f37;")
             self._set_controls(True)
@@ -1073,74 +949,43 @@ class ControllerWindow(BaseWindow):
             elif was is None:
                 self._status(f"⚠ {msg}")
 
-    # ── البحث والربط ───────────────────────────────────────────────
-    def _search(self) -> None:
-        self._status("… يبحث عن أجهزة على الشبكة")
-        def work() -> list[dict]:
-            return protocol.discover(timeout=2.0)
-
-        def done(devices: list[dict]) -> None:
-            if not devices:
-                self._status("لم يُعثر على أجهزة على الشبكة")
-                QMessageBox.information(
-                    self, "البحث",
-                    "لم يُعثر على أجهزة.\n\n"
-                    "• تأكد أن الجهاز الآخر مُشغَّل وبرنامجه مفتوح\n"
-                    "• تأكد أن الجهازين على نفس الشبكة\n"
-                    "• أو استخدم «➕ إضافة بالعنوان» لكتابة العنوان يدوياً")
-                return
-            names = [f"{d['name']}  —  {d['host']}" for d in devices]
-            choice, ok = QInputDialog.getItem(self, "اختر جهازاً",
-                                              "الأجهزة المكتشفة:", names, 0, False)
-            if not ok:
-                self._status("أُلغيت عملية البحث")
-                return
-            idx = names.index(choice)
-            picked = devices[idx]
-            self._pair(picked["host"], picked["name"], int(picked.get("port") or PORT))
-
-        self._async(work, on_ok=done)
-
-    def _add_manual(self) -> None:
-        text, ok = QInputDialog.getText(
-            self, "إضافة جهاز بالعنوان",
-            "عنوان الجهاز الثاني (مثال: 192.168.1.20 أو 100.64.5.7):")
-        if not ok:
-            return
-        host = text.strip()
-        if not host:
-            return
-        self._pair(host, host, PORT)
-
-    def _pair(self, host: str, name: str, port: int) -> None:
+    # ── الربط بالرمز ───────────────────────────────────────────────
+    def _pair_new(self) -> None:
         code, ok = QInputDialog.getText(
-            self, "ربط الجهاز",
-            f"أدخل الرمز الظاهر على شاشة «{name}» (6 أرقام):")
+            self, "ربط برقم جديد",
+            "أدخل الرمز ال6 الأرقام الظاهر على شاشة الجهاز الآخر:")
         if not ok:
-            self._status("أُلغيت عملية الربط")
             return
-        code = code.strip().replace(" ", "")
-        if not code:
-            self._status("لم يُدخل الرمز")
-            return
-        self._status(f"… جاري التحقق من الرمز ({name})")
+        self._pair_with_code(code.strip().replace(" ", ""))
 
-        def done(data: dict) -> None:
-            dev = {"name": name, "host": host, "port": port, "code": code}
-            self._devices = [d for d in self._devices if d.get("host") != host]
+    def _pair_with_code(self, code: str) -> None:
+        if len(code) != 6 or not code.isdigit():
+            self._status("✘ الرمز يجب أن يكون 6 أرقام")
+            QMessageBox.warning(self, "الربط", "الرمز يجب أن يتكون من 6 أرقام.")
+            return
+        self._status("… جاري الربط بالجهاز (قد يستغرب10 ثوانٍ)")
+
+        def done(session: dict) -> None:
+            dev = {"name": session.get("name") or "جهاز",
+                   "session_id": session["session_id"],
+                   "session_key": session["session_key"]}
+            self._devices = [d for d in self._devices
+                             if d.get("session_id") != dev["session_id"]]
             self._devices.append(dev)
             SETTINGS["devices"] = self._devices
             save_settings()
-            self._rebuild_combo(select_host=host)
-            self._status(f"✔ تم ربط «{name}» — يمكنك التحكم به الآن")
-            QMessageBox.information(self, "تم",
-                                    f"تم ربط الجهاز «{name}» بنجاح ✅")
+            self._rebuild_combo(select_session=dev["session_id"])
+            self._status(f"✔ تم ربط «{dev['name']}» — الاتصال دائم الآن")
+            QMessageBox.information(
+                self, "تم",
+                f"تم ربط الجهاز «{dev['name']}» بنجاح ✅\n"
+                "لن تحتاج الرمز مرة أخرى — الاتصال دائم.")
 
         def failed(msg: str) -> None:
             self._status(f"✘ فشل الربط: {msg}")
             QMessageBox.warning(self, "الربط", f"فشل الربط:\n{msg}")
 
-        self._async(lambda: protocol.call(host, port, code, "ping", timeout=6),
+        self._async(lambda: self.relay.pair(code, timeout=10),
                     on_ok=done, on_err=failed)
 
     def _remove_device(self) -> None:
@@ -1155,33 +1000,32 @@ class ControllerWindow(BaseWindow):
             QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
-        host = dev.get("host")
-        self._devices = [d for d in self._devices if d.get("host") != host]
+        sid = dev.get("session_id")
+        self._devices = [d for d in self._devices if d.get("session_id") != sid]
         SETTINGS["devices"] = self._devices
         save_settings()
+        self.relay.session_id = None
+        self.relay.key = None
         self._rebuild_combo(select_first=True)
-        self._status(f"✔ تم حذف الجهاز {host}")
+        self._status("✔ تم حذف الجهاز")
 
     # ── أوامر التحكم ───────────────────────────────────────────────
     def _lock(self) -> None:
-        conn = self._conn()
-        if conn is None:
+        if not self._conn_ready():
             return
-        host, port, code = conn
         self._status("… إرسال أمر قفل الشاشة")
-        self._async(lambda: protocol.call(host, port, code, "lock", timeout=10),
+        self._async(lambda: self.relay.request("lock", timeout=10),
                     on_ok=lambda d: self._status(f"✔ {d.get('message', 'تم القفل')}"))
 
     def _power(self, restart: bool) -> None:
-        conn = self._conn()
-        if conn is None:
+        if not self._conn_ready():
             return
-        host, port, code = conn
+        dev = self._current_device() or {}
         delay = self.delay_spin.value()
         action = "إعادة التشغيل" if restart else "إيقاف التشغيل"
         answer = QMessageBox.question(
             self, "تأكيد",
-            f"هل تريد {action} «{host}» بعد {delay} ثانية؟\n"
+            f"هل تريد {action} «{dev.get('name')}» بعد {delay} ثانية؟\n"
             "يمكنك الإلغاء من زر «✖ إلغاء الإيقاف المجدول».",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No)
@@ -1189,25 +1033,18 @@ class ControllerWindow(BaseWindow):
             return
         cmd = "restart" if restart else "shutdown"
         self._status(f"… إرسال أمر {action}")
-        self._async(lambda: protocol.call(host, port, code, cmd,
-                                          {"delay": delay}, timeout=10),
+        self._async(lambda: self.relay.request(cmd, {"delay": delay}, timeout=10),
                     on_ok=lambda d: self._status(f"✔ {d.get('message', 'تم')}"))
 
     def _cancel(self) -> None:
-        conn = self._conn()
-        if conn is None:
+        if not self._conn_ready():
             return
-        host, port, code = conn
-        self._async(lambda: protocol.call(host, port, code, "cancel", timeout=10),
+        self._async(lambda: self.relay.request("cancel", timeout=10),
                     on_ok=lambda d: self._status(f"✔ {d.get('message', 'تم الإلغاء')}"))
 
     def _refresh(self) -> None:
-        if self._refreshing:
+        if self._refreshing or not self._conn_ready():
             return
-        conn = self._conn()
-        if conn is None:
-            return
-        host, port, code = conn
         self._refreshing = True
         self.refresh_btn.setEnabled(False)
         self._status("… جاري تحديث قائمة التطبيقات")
@@ -1224,8 +1061,8 @@ class ControllerWindow(BaseWindow):
             self.refresh_btn.setEnabled(True)
             self._status(f"✘ {msg}")
 
-        self._async(lambda: protocol.call(host, port, code, "list_processes",
-                                          timeout=20), on_ok=done, on_err=failed)
+        self._async(lambda: self.relay.request("list_processes", timeout=25),
+                    on_ok=done, on_err=failed)
 
     def _fill_table(self, procs: list[dict]) -> None:
         self.table.setSortingEnabled(False)
@@ -1233,10 +1070,12 @@ class ControllerWindow(BaseWindow):
         for proc in procs:
             row = self.table.rowCount()
             self.table.insertRow(row)
-            name_item = QTableWidgetItem(str(proc.get("name") or ""))
-            self.table.setItem(row, 0, name_item)
-            self.table.setItem(row, 1, QTableWidgetItem(str(proc.get("pid") or "")))
-            self.table.setItem(row, 2, QTableWidgetItem(str(proc.get("mem") or "")))
+            self.table.setItem(row, 0,
+                               QTableWidgetItem(str(proc.get("name") or "")))
+            self.table.setItem(row, 1,
+                               QTableWidgetItem(str(proc.get("pid") or "")))
+            self.table.setItem(row, 2,
+                               QTableWidgetItem(str(proc.get("mem") or "")))
         self.table.setSortingEnabled(True)
 
     def _kill(self) -> None:
@@ -1257,18 +1096,16 @@ class ControllerWindow(BaseWindow):
             QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
-        conn = self._conn()
-        if conn is None:
+        if not self._conn_ready():
             return
-        host, port, code = conn
 
         def done(data: dict) -> None:
             killed = data.get("killed") or []
             self._status(f"✔ تم إغلاق: {', '.join(killed) if killed else name}")
             self._refresh()
 
-        self._async(lambda: protocol.call(host, port, code, "kill",
-                                          {"pid": pid}, timeout=20), on_ok=done)
+        self._async(lambda: self.relay.request("kill", {"pid": pid}, timeout=20),
+                    on_ok=done)
 
     def _close_all(self) -> None:
         answer = QMessageBox.question(
@@ -1279,10 +1116,8 @@ class ControllerWindow(BaseWindow):
             QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
-        conn = self._conn()
-        if conn is None:
+        if not self._conn_ready():
             return
-        host, port, code = conn
         self._status("… جاري إغلاق كل التطبيقات (قد يستغرق بضع ثوانٍ)")
 
         def done(data: dict) -> None:
@@ -1292,13 +1127,16 @@ class ControllerWindow(BaseWindow):
                          + (f" (تعذر {len(failed)})" if failed else ""))
             self._refresh()
 
-        self._async(lambda: protocol.call(host, port, code, "close_user_apps",
-                                          timeout=90), on_ok=done)
+        self._async(lambda: self.relay.request("close_user_apps", timeout=90),
+                    on_ok=done)
 
-    # ── الإغلاق ────────────────────────────────────────────────────
     def _real_close(self) -> None:
         SETTINGS["devices"] = self._devices
         save_settings()
+        try:
+            self.relay.bus.stop()
+        except Exception:
+            pass
 
 
 # ═══════════════════════════════════════════════════════════════════════
