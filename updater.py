@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
 """
 تحديث تلقائي صامت تماماً من GitHub Releases
-=============================================
-- فحص فوري عند فتح البرنامج (بعد ثانيتين) ثم كل30 دقيقة
-- تحميل + استبدال ذاتي + إعادة تشغيل — **بدون أي رسالة أو إنذار**
-- الملف الجديد يُ.stage بجانب البرنامج (نفس القرص) لاستبدال موثوق،
-  وسكربت الاستبدال يعيد المحاولة5 مرات ثم يشغّل النسخة القديمة إن فشل
+============================================
+- فحص فوري عند فتح البرنامج (بعد ثانيتين) ثم كل30 دقيقة — **بدون أي رسالة**
+- فحص يدوي من زر «🔄 تحديثات» — يسألك قبل التحديث (يُغلق ويعيد فتح نفسه)
+- وضعان:
+  * مُثبّت (يسجّله unins000.dat) → ينزّل PC-CONTROLR-Setup.exe ويشغّله
+    بصمت مع /DIR إلى مجلد التطبيق الحالي — **لا استخراج لمجلد مؤقت إطلاقاً**
+  * محمول (ملف EXE واحد) → يستبدل الملف كما كان سابقاً
+- تحقق صارم: الحجم المطابق تماماً لحجم الأصل على GitHub + توقيع MZ
 - أي خطأ شبكة يُبتلع بصمت وتُعاد المحاولة لاحقاً
 
 يعمل فقط داخل الـ EXE المبني (sys.frozen) وعلى ويندوز.
@@ -22,16 +25,18 @@ import tempfile
 import time
 import urllib.request
 
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.8.0"
 REPO = "qtada2010/PC-CONTROLR"
-ASSET = "PC-CONTROLR.exe"
+ASSET = "PC-CONTROLR.exe"                # الوضع المحمول (ملف واحد)
+ASSET_SETUP = "PC-CONTROLR-Setup.exe"    # الوضع المثبّت (مُثبّت صامت)
 LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 USER_AGENT = f"PC-CONTROLR/{APP_VERSION}"
-MIN_ASSET = 10 * 1024 * 1024          # الـ EXE حوالي55MB — أدنى حد أمان
+MIN_ASSET = 10 * 1024 * 1024          # حوالي55MB — أدنى حد أمان
+EXIT_REQ = os.path.join(tempfile.gettempdir(), "PC-CONTROLR-exit.req")
 
 
 def parse_version(text: str) -> tuple[int, ...]:
-    """\"v1.2.3\" أو \"1.2\" → (1, 2, 3)"""
+    """"v1.2.3" أو "1.2" → (1, 2, 3)"""
     parts: list[int] = []
     for chunk in str(text or "").strip().lstrip("vV").split("."):
         digits = ""
@@ -52,6 +57,20 @@ def is_newer(latest: str, current: str) -> bool:
     return a > b
 
 
+def is_installed_mode() -> bool:
+    """True إذا كان التطبيق مثبّتاً عبر المُثبّت (unins000.dat بجانبه)."""
+    try:
+        return os.path.exists(os.path.join(
+            os.path.dirname(os.path.abspath(sys.executable)), "unins000.dat"))
+    except Exception:
+        return False
+
+
+def pick_asset() -> str:
+    """الملف المناسب لوضع التثبيت الحالي."""
+    return ASSET_SETUP if is_installed_mode() else ASSET
+
+
 def fetch_latest() -> dict | None:
     req = urllib.request.Request(
         LATEST_URL,
@@ -63,15 +82,41 @@ def fetch_latest() -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def download(url: str, dest: str) -> None:
+def check_update() -> dict | None:
+    """فحص التحديث المتاح — يعيد المعلومات أو None (صامت تماماً).
+    لا يوقّع التطبيق؛ منطق صامت/يدوي يحدده المستدعي."""
+    try:
+        info = fetch_latest()
+        if not info:
+            return None
+        tag = str(info.get("tag_name") or "")
+        if not tag or not is_newer(tag, APP_VERSION):
+            return None                    # نحن الأحدث
+        want = pick_asset()
+        for asset in info.get("assets") or []:
+            if asset.get("name") == want:
+                url = asset.get("browser_download_url")
+                size = int(asset.get("size") or 0)
+                if url and size >= MIN_ASSET:
+                    return {"tag": tag, "url": url, "size": size,
+                            "asset": want}
+        return None                        # الأصل غير منشور بعد
+    except Exception:
+        return None
+
+
+def download(url: str, dest: str, expected: int = 0) -> None:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=180) as resp, \
+    with urllib.request.urlopen(req, timeout=300) as resp, \
             open(dest, "wb") as fh:
         shutil.copyfileobj(resp, fh, length=1024 * 256)
-    if os.path.getsize(dest) < MIN_ASSET:
+    got = os.path.getsize(dest)
+    if got < MIN_ASSET:
         raise OSError("incomplete download")
+    if expected and got != expected:
+        raise OSError("size mismatch")     # حجب التنزيل الناقص/الملوّث
     with open(dest, "rb") as fh:
-        if fh.read(2) != b"MZ":        # توقيع ملف تنفيذي صالح
+        if fh.read(2) != b"MZ":            # توقيع ملف تنفيذي صالح
             raise OSError("not an executable")
 
 
@@ -91,10 +136,16 @@ def _stage_path(current: str) -> str:
 
 
 def _apply_and_exit(new_path: str) -> None:
-    """كتابة سكربت الاستبدال الصامت ثم إنهاء التطبيق فوراً."""
+    """كتابة سكربت التحديث الصامت ثم إنهاء التطبيق فوراً."""
     current = os.path.abspath(sys.executable)
     pid = os.getpid()
     bat = os.path.join(tempfile.gettempdir(), f"pcctrl-update-{pid}.bat")
+    # موافقة الحارس: خروج شرعي (التطبيق الجديد يُعاد فتحه بالسكربت)
+    try:
+        with open(EXIT_REQ, "w", encoding="utf-8"):
+            pass
+    except OSError:
+        pass
     lines = [
         "@echo off",
         # انتظر خروج البرنامج الحالي تماماً
@@ -102,23 +153,36 @@ def _apply_and_exit(new_path: str) -> None:
         "timeout /t 1 /nobreak >nul",
         f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul',
         "if not errorlevel 1 goto wait",
-        # استبدال مع إعادة محاولة5 مرات
-        "set /a tries=0",
-        ":copy",
-        f'copy /Y "{new_path}" "{current}" >nul',
-        "if not errorlevel 1 goto done",
-        "set /a tries+=1",
-        "if %tries% lss 5 (timeout /t 1 /nobreak >nul & goto copy)",
-        # فشل الاستبدال: أبقِ البرنامج القديم وامسح الملف الجديد
-        f'start "" "{current}"',
-        f'del "{new_path}" >nul 2>&1',
-        'del "%~f0"',
-        "exit /b 1",
-        ":done",
-        f'del "{new_path}" >nul 2>&1',
-        f'start "" "{current}"',
-        'del "%~f0"',
     ]
+    if is_installed_mode():
+        # الوضع المثبّت: تشغيل المُثبّت بصمت في نفس مجلد التطبيق ثم إعادة فتحه
+        exe_dir = os.path.dirname(current)
+        lines += [
+            f'start /wait "" "{new_path}" /VERYSILENT /SUPPRESSMSGBOXES '
+            f'/NORESTART /SP- /DIR="{exe_dir}"',
+            f'del "{new_path}" >nul 2>&1',
+            f'start "" "{current}"',
+            'del "%~f0"',
+        ]
+    else:
+        # الوضع المحمول: استبدال الملف مع إعادة محاولة5 مرات
+        lines += [
+            "set /a tries=0",
+            ":copy",
+            f'copy /Y "{new_path}" "{current}" >nul',
+            "if not errorlevel 1 goto done",
+            "set /a tries+=1",
+            "if %tries% lss 5 (timeout /t 1 /nobreak >nul & goto copy)",
+            # فشل الاستبدال: أبقِ البرنامج القديم وامسح الملف الجديد
+            f'start "" "{current}"',
+            f'del "{new_path}" >nul 2>&1',
+            'del "%~f0"',
+            "exit /b 1",
+            ":done",
+            f'del "{new_path}" >nul 2>&1',
+            f'start "" "{current}"',
+            'del "%~f0"',
+        ]
     with open(bat, "w", encoding="utf-8", errors="replace") as fh:
         fh.write("\n".join(lines) + "\n")
     kw: dict = {}
@@ -128,35 +192,34 @@ def _apply_and_exit(new_path: str) -> None:
     os._exit(0)
 
 
+def apply_update(info: dict) -> bool:
+    """تنزيل + تجهيز + إعادة تشغيل — يعيد False عند الفشل (صامت).
+    عند النجاح لا يعود (os._exit داخل _apply_and_exit)."""
+    if not getattr(sys, "frozen", False) or os.name != "nt":
+        return False                    # تطوير أو غير ويندوز: لا تحديث
+    stage = _stage_path(os.path.abspath(sys.executable))
+    try:
+        download(str(info.get("url") or ""), stage,
+                 int(info.get("size") or 0))
+    except Exception:
+        try:
+            os.unlink(stage)
+        except OSError:
+            pass
+        return False                    # صمت + إعادة محاولة لاحقاً
+    _apply_and_exit(stage)
+    return True
+
+
 def check_and_apply() -> bool:
     """يعيد True إذا نُفّذ تحديث (والتطبيق انتهى بعده). صامت تماماً."""
     if not getattr(sys, "frozen", False) or os.name != "nt":
-        return False                    # تطوير أو غير ويندوز: لا تحديث
+        return False
     try:
-        info = fetch_latest()
+        info = check_update()
         if not info:
             return False
-        tag = str(info.get("tag_name") or "")
-        if not tag or not is_newer(tag, APP_VERSION):
-            return False                # نحن الأحدث
-        url = None
-        for asset in info.get("assets") or []:
-            if asset.get("name") == ASSET:
-                url = asset.get("browser_download_url")
-                break
-        if not url:
-            return False
-        stage = _stage_path(os.path.abspath(sys.executable))
-        try:
-            download(url, stage)
-        except Exception:
-            try:
-                os.unlink(stage)
-            except OSError:
-                pass
-            return False                # صمت + إعادة محاولة لاحقاً
-        _apply_and_exit(stage)
-        return True
+        return apply_update(info)
     except Exception:
         return False                    # أي خطأ: صمت تام
 

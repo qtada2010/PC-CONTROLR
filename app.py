@@ -885,6 +885,80 @@ class BaseWindow(QWidget):
         timer.timeout.connect(_ensure_watchdog)
         timer.start()
 
+    # ── القائمة المنظّمة ☰ + التحديث اليدوي + عن التطبيق ────────
+    def _make_menu_btn(self, items: list) -> QPushButton:
+        """زر ☰ يفتح قائمة تنظيمية للتنقل بين صفحات التطبيق."""
+        btn = QPushButton("☰")
+        btn.setObjectName("btnGhost")
+        btn.setToolTip("القائمة — التنقل السريع بين صفحات التطبيق")
+        btn.setFixedWidth(46)
+        menu = QMenu(self)
+        for entry in items:
+            if entry == "-":
+                menu.addSeparator()
+                continue
+            label, slot = entry
+            act = menu.addAction(label)
+            act.triggered.connect(slot)
+
+        def open_menu() -> None:
+            menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+
+        btn.clicked.connect(open_menu)
+        return btn
+
+    def _about(self) -> None:
+        QMessageBox.information(
+            self, "عن التطبيق",
+            f"PC-CONTROLR v{APP_VERSION}\n"
+            "التحكم عن بعد عبر الإنترنت — بلا أي إعدادات.\n"
+            "التحديث التلقائي يعمل بصمت، وزر «🔄 تحديثات» يفحص "
+            "ويدرك قبل التحديث.")
+
+    def _check_updates_interactive(self) -> None:
+        """فحص يدوي: يسألك قبل التحديث ثم يُغلق ويعيد فتح التطبيق وحده."""
+        if not getattr(sys, "frozen", False):
+            QMessageBox.information(
+                self, "التحديثات",
+                "وضع التطوير — الفحص متاح في النسخة المثبتة فقط.")
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            from updater import check_update
+            info = check_update()
+        except Exception:
+            info = None
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not info:
+            QMessageBox.information(
+                self, "التحديثات",
+                f"✅ أنت على أحدث إصدار\n(الحالي: v{APP_VERSION})")
+            return
+        answer = QMessageBox.question(
+            self, "يتوفر تحديث جديد",
+            f"الإصدار المتاح: {info.get('tag')} — أنت الآن v{APP_VERSION}.\n\n"
+            "سيُغلق التطبيق ويعاد فتحه تلقائياً بعد التحديث.\n"
+            "هل تريد التحديث الآن؟",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        def worker() -> None:
+            try:
+                from updater import apply_update
+                apply_update(info)      # عند النجاح: لا يعود (إعادة تشغيل)
+            except Exception:
+                pass
+            self._ui_q.put(("updapply", False, None))
+
+        threading.Thread(target=worker, daemon=True).start()
+        QMessageBox.information(
+            self, "التحديثات",
+            "⏳ جاري تنزيل التحديث…\n"
+            "سيُغلق التطبيق ويعاد فتحه تلقائياً بعد اكتماله.")
+
     # ── كلمة مرور الخروج (حماية ضد السرقة) ──────────────────────
     def _prompt_new_password(self, verify_old: bool = False) -> bool:
         record = SETTINGS.get("exit_password")
@@ -1070,6 +1144,25 @@ class AgentWindow(BaseWindow):
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
 
+        top = QHBoxLayout()
+        self.menu_btn = self._make_menu_btn([
+            ("🔗 رمز الربط", self._focus_code),
+            ("📋 نسخ الرمز", self._copy_code),
+            ("🔄 رمز جديد", self._regen_code),
+            "-",
+            ("🔗 طلب ربط جهاز", self.request_switch_role),
+            "-",
+            ("🔄 فحص التحديثات", self._check_updates_interactive),
+            ("🔑 كلمة مرور الخروج",
+             lambda: self._prompt_new_password(verify_old=True)),
+            ("ℹ️ عن التطبيق", self._about),
+            "-",
+            ("🚪 خروج", self.quit_from_tray),
+        ])
+        top.addWidget(self.menu_btn)
+        top.addStretch(1)
+        root.addLayout(top)
+
         header = QLabel("🖥️  جهاز يُتحكم به")
         header.setObjectName("header")
         root.addWidget(header)
@@ -1129,6 +1222,12 @@ class AgentWindow(BaseWindow):
         pass_btn.clicked.connect(
             lambda: self._prompt_new_password(verify_old=True))
         bottom.addWidget(pass_btn)
+        self.upd_btn = QPushButton("🔄 تحديثات")
+        self.upd_btn.setObjectName("btnRefresh")
+        self.upd_btn.setToolTip(
+            "فحص يدوي للتحديثات — يسألك قبل التحديث ثم يُغلق ويعيد فتح التطبيق")
+        self.upd_btn.clicked.connect(self._check_updates_interactive)
+        bottom.addWidget(self.upd_btn)
         bottom.addStretch(1)
         ver_lbl = QLabel(f"v{APP_VERSION}")
         ver_lbl.setObjectName("hint")
@@ -1317,6 +1416,13 @@ class AgentWindow(BaseWindow):
                                                self._tray.icon(), 7000)
                 except Exception:
                     pass
+            elif kind == "updapply":
+                QMessageBox.warning(
+                    self, "التحديثات",
+                    "❌ فشل تنزيل التحديث — ستُعاد المحاولة تلقائياً لاحقاً.")
+
+    def _focus_code(self) -> None:
+        self.code_lbl.setFocus()
 
     def _copy_code(self) -> None:
         QApplication.clipboard().setText(SETTINGS["code"])
@@ -1397,6 +1503,19 @@ class ControllerWindow(BaseWindow):
         root.addWidget(header)
 
         bar = QHBoxLayout()
+        self.menu_btn = self._make_menu_btn([
+            ("💻 جدول التطبيقات", self._focus_table),
+            ("📱 الأجهزة المربوطة", self._focus_devices),
+            ("⚙️ قواعد الحظر والوقت", self._show_rules),
+            "-",
+            ("🔄 فحص التحديثات", self._check_updates_interactive),
+            ("🔑 كلمة مرور الخروج",
+             lambda: self._prompt_new_password(verify_old=True)),
+            ("ℹ️ عن التطبيق", self._about),
+            "-",
+            ("🚪 خروج", self.quit_from_tray),
+        ])
+        bar.addWidget(self.menu_btn)
         self.device_combo = QComboBox()
         self.device_combo.setMinimumWidth(240)
         self.device_combo.currentIndexChanged.connect(self._on_device_changed)
@@ -1414,6 +1533,13 @@ class ControllerWindow(BaseWindow):
             "إعادة الاتصال بنفس الأرقام الحالية — دون طلب رقم جديد")
         self.reconnect_btn.clicked.connect(self._reconnect)
         bar.addWidget(self.reconnect_btn)
+
+        self.upd_btn = QPushButton("🔄 تحديثات")
+        self.upd_btn.setObjectName("btnRefresh")
+        self.upd_btn.setToolTip(
+            "فحص يدوي للتحديثات — يسألك قبل التحديث ثم يُغلق ويعيد فتح التطبيق")
+        self.upd_btn.clicked.connect(self._check_updates_interactive)
+        bar.addWidget(self.upd_btn)
 
         remove_btn = QPushButton("🗑")
         remove_btn.setObjectName("btnGhost")
@@ -1668,6 +1794,10 @@ class ControllerWindow(BaseWindow):
                                               "الجهاز غير متصل بالإنترنت")
                 elif kind == "event":
                     self._status(f"📱 {a}")
+                elif kind == "updapply":
+                    QMessageBox.warning(
+                        self, "التحديثات",
+                        "❌ فشل تنزيل التحديث — ستُعاد المحاولة تلقائياً لاحقاً.")
             except Exception as exc:  # noqa: BLE001
                 self._status(f"✘ {exc}")
 
@@ -1787,6 +1917,13 @@ class ControllerWindow(BaseWindow):
         self._status("… إرسال أمر قفل الشاشة")
         self._async(lambda: self.relay.request("lock", timeout=10),
                     on_ok=lambda d: self._status(f"✔ {d.get('message', 'تم القفل')}"))
+
+    def _focus_table(self) -> None:
+        self.table.setFocus()
+        self.table.scrollToTop()
+
+    def _focus_devices(self) -> None:
+        self.device_combo.setFocus()
 
     def _selected_proc(self):
         """(اسم التطبيق، المعرّف) للصف المحدد أو None."""
