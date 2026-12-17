@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 REPO = "qtada2010/PC-CONTROLR"
 ASSET = "PC-CONTROLR.exe"
 LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
