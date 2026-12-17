@@ -342,6 +342,26 @@ def test_update_ui() -> None:
     check("دالة الفحص اليدوي جاهزة",
           callable(getattr(cw, "_check_updates_interactive", None))
           and callable(getattr(aw, "_check_updates_interactive", None)))
+    # الشاشة الرئيسية + الأقسام + قائمة التطبيقات المرتبطة
+    check("الشاشة الرئيسية هي الافتراضية",
+          getattr(cw, "stack", None) is not None
+          and cw.stack.currentIndex() == 0)
+    check("قائمة التطبيقات المرتبطة موجودة",
+          getattr(cw, "devices_list", None) is not None)
+    cw._rebuild_combo(select_first=True)
+    check("المزامنة: عدد المرتبطين = عدد القائمة",
+          cw.devices_list.count() == cw.device_combo.count(),
+          f"{cw.devices_list.count()} vs {cw.device_combo.count()}")
+    cw._goto_control()
+    check("الانتقال لقسم التحكم", cw.stack.currentIndex() == 1)
+    cw._goto_rules()
+    check("الانتقال لقسم القواعد", cw.stack.currentIndex() == 2)
+    cw._goto_home()
+    check("العودة للرئيسية", cw.stack.currentIndex() == 0)
+    check("زر «ربط تطبيق» في الشاشة الرئيسية",
+          any("ربط تطبيق" in (cw.devices_list.parentWidget() and "") + b.text()
+              for b in cw.findChildren(__import__("PySide6.QtWidgets",
+                                                  fromlist=["QPushButton"]).QPushButton)))
     cw.close(); aw.close()
 
     import updater as upd

@@ -112,8 +112,9 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
-    QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSpinBox,
-    QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+    QMessageBox, QPushButton, QSpinBox, QStackedWidget, QSystemTrayIcon,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 import protocol
@@ -1498,15 +1499,12 @@ class ControllerWindow(BaseWindow):
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
 
-        header = QLabel("🖱️  جهاز التحكم")
-        header.setObjectName("header")
-        root.addWidget(header)
-
-        bar = QHBoxLayout()
+        # ── الشريط العلوي: القائمة التنظيمية ☰ لاختيار القسم ──
+        top = QHBoxLayout()
         self.menu_btn = self._make_menu_btn([
-            ("💻 جدول التطبيقات", self._focus_table),
-            ("📱 الأجهزة المربوطة", self._focus_devices),
-            ("⚙️ قواعد الحظر والوقت", self._show_rules),
+            ("🏠 الرئيسية", self._goto_home),
+            ("💻 قسم التحكم", self._goto_control),
+            ("⚙️ القواعد والحدود", self._goto_rules),
             "-",
             ("🔄 فحص التحديثات", self._check_updates_interactive),
             ("🔑 كلمة مرور الخروج",
@@ -1515,15 +1513,123 @@ class ControllerWindow(BaseWindow):
             "-",
             ("🚪 خروج", self.quit_from_tray),
         ])
-        bar.addWidget(self.menu_btn)
+        top.addWidget(self.menu_btn)
+        top.addStretch(1)
+        root.addLayout(top)
+
+        # ── الأقسام: الرئيسية / التحكم / القواعد ──
+        self.stack = QStackedWidget()
+        root.addWidget(self.stack, stretch=1)
+        self.stack.addWidget(self._build_home_page())
+        self.stack.addWidget(self._build_control_page())
+        self.stack.addWidget(self._build_rules_page())
+
+        # ── شريط الحالة (عام لكل الأقسام) ──
+        self.net_lbl = QLabel("🔁 جاري الاتصال بالإنترنت...")
+        self.net_lbl.setObjectName("hint")
+        root.addWidget(self.net_lbl)
+        self.status_lbl = QLabel("● لا يوجد جهاز مربوط")
+        self.status_lbl.setObjectName("status")
+        self.status_lbl.setStyleSheet("color:#94a3b8;")
+        root.addWidget(self.status_lbl)
+        self.line_lbl = QLabel(
+            "اربط تطبيقاً بالرمز ال6 أرقام لبدء التحكم — يعمل عبر الإنترنت من أي مكان.")
+        self.line_lbl.setObjectName("line")
+        self.line_lbl.setWordWrap(True)
+        root.addWidget(self.line_lbl)
+
+        # ── الشريط السفلي: أدوات عامة ──
+        bottom = QHBoxLayout()
+        switch_btn = QPushButton("تغيير الدور")
+        switch_btn.setObjectName("btnGhost")
+        switch_btn.clicked.connect(self.request_switch_role)
+        bottom.addWidget(switch_btn)
+        pass_btn = QPushButton("🔑 كلمة المرور")
+        pass_btn.setObjectName("btnGhost")
+        pass_btn.setToolTip("تعيين أو تغيير كلمة مرور الخروج (حماية ضد السرقة)")
+        pass_btn.clicked.connect(
+            lambda: self._prompt_new_password(verify_old=True))
+        bottom.addWidget(pass_btn)
+        self.upd_btn = QPushButton("🔄 تحديثات")
+        self.upd_btn.setObjectName("btnRefresh")
+        self.upd_btn.setToolTip(
+            "فحص يدوي للتحديثات — يسألك قبل التحديث ثم يُغلق ويعيد فتح التطبيق")
+        self.upd_btn.clicked.connect(self._check_updates_interactive)
+        bottom.addWidget(self.upd_btn)
+        bottom.addStretch(1)
+        ver_lbl = QLabel(f"v{APP_VERSION}")
+        ver_lbl.setObjectName("hint")
+        bottom.addWidget(ver_lbl)
+        quit_btn = QPushButton("🚪 خروج")
+        quit_btn.setObjectName("danger")
+        quit_btn.setStyleSheet("min-height: 30px; padding: 5px 16px;")
+        quit_btn.clicked.connect(self.quit_from_tray)
+        bottom.addWidget(quit_btn)
+        root.addLayout(bottom)
+
+        self._control_widgets = [
+            self.lock_btn, self.clean_btn, self.shutdown_btn, self.restart_btn,
+            self.cancel_btn, self.refresh_btn, self.kill_btn, self.delay_spin,
+            self.block_btn, self.limit_btn, self.rules_btn,
+        ]
+        for widget in self._control_widgets:
+            widget.setEnabled(False)
+        self._sync_devices_list()
+
+    # ── قسم1: الرئيسية — اسم التطبيق + التطبيقات المرتبطة ────────
+    def _build_home_page(self) -> QWidget:
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.addSpacing(8)
+        name_lbl = QLabel("PC-CONTROLR")
+        name_lbl.setObjectName("header")
+        name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addWidget(name_lbl)
+        sub = QLabel("التحكم عن بعد عبر الإنترنت — بلا أي إعدادات")
+        sub.setObjectName("hint")
+        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addWidget(sub)
+        v.addSpacing(16)
+        linked = QLabel("التطبيقات المرتبطة:")
+        linked.setObjectName("line")
+        v.addWidget(linked)
+        self.devices_list = QListWidget()
+        self.devices_list.setMinimumHeight(150)
+        self.devices_list.setStyleSheet(
+            "QListWidget{background:#0f172a;color:#e2e8f0;"
+            "border:1px solid #334155;border-radius:8px;padding:4px;}"
+            "QListWidget::item{padding:9px;border-radius:6px;}"
+            "QListWidget::item:selected{background:#1d4ed8;}")
+        self.devices_list.itemClicked.connect(self._home_device_clicked)
+        v.addWidget(self.devices_list, stretch=1)
+        row = QHBoxLayout()
+        link_btn = QPushButton("🔗 ربط تطبيق")
+        link_btn.setObjectName("primary")
+        link_btn.setToolTip(
+            "أدخل الرمز ال6 أرقام الظاهر على التطبيق الآخر — مرة واحدة فقط")
+        link_btn.clicked.connect(self._pair_new)
+        row.addWidget(link_btn)
+        row.addStretch(1)
+        v.addLayout(row)
+        v.addSpacing(4)
+        return page
+
+    # ── قسم2: التحكم — كل الأزرار والجدول ────────────────────────
+    def _build_control_page(self) -> QWidget:
+        page = QWidget()
+        root = QVBoxLayout(page)
+        root.setContentsMargins(0, 0, 0, 0)
+
+        bar = QHBoxLayout()
         self.device_combo = QComboBox()
         self.device_combo.setMinimumWidth(240)
         self.device_combo.currentIndexChanged.connect(self._on_device_changed)
         bar.addWidget(self.device_combo, stretch=1)
 
-        pair_btn = QPushButton("🔗 ربط برقم جديد")
+        pair_btn = QPushButton("🔗 ربط تطبيق")
         pair_btn.setObjectName("primary")
-        pair_btn.setToolTip("أدخل الرمز ال6 أرقام الظاهر على الجهاز الآخر — مرة واحدة فقط")
+        pair_btn.setToolTip(
+            "أدخل الرمز ال6 أرقام الظاهر على التطبيق الآخر — مرة واحدة فقط")
         pair_btn.clicked.connect(self._pair_new)
         bar.addWidget(pair_btn)
 
@@ -1534,28 +1640,12 @@ class ControllerWindow(BaseWindow):
         self.reconnect_btn.clicked.connect(self._reconnect)
         bar.addWidget(self.reconnect_btn)
 
-        self.upd_btn = QPushButton("🔄 تحديثات")
-        self.upd_btn.setObjectName("btnRefresh")
-        self.upd_btn.setToolTip(
-            "فحص يدوي للتحديثات — يسألك قبل التحديث ثم يُغلق ويعيد فتح التطبيق")
-        self.upd_btn.clicked.connect(self._check_updates_interactive)
-        bar.addWidget(self.upd_btn)
-
         remove_btn = QPushButton("🗑")
         remove_btn.setObjectName("btnGhost")
-        remove_btn.setToolTip("حذف الجهاز المحدد من القائمة")
+        remove_btn.setToolTip("حذف التطبيق المحدد من القائمة")
         remove_btn.clicked.connect(self._remove_device)
         bar.addWidget(remove_btn)
         root.addLayout(bar)
-
-        self.net_lbl = QLabel("🔁 جاري الاتصال بالإنترنت...")
-        self.net_lbl.setObjectName("hint")
-        root.addWidget(self.net_lbl)
-
-        self.status_lbl = QLabel("● لا يوجد جهاز مربوط")
-        self.status_lbl.setObjectName("status")
-        self.status_lbl.setStyleSheet("color:#94a3b8;")
-        root.addWidget(self.status_lbl)
 
         delay_row = QHBoxLayout()
         delay_row.addWidget(QLabel("سيُنفّذ الإيقاف/الإعادة بعد:"))
@@ -1594,7 +1684,7 @@ class ControllerWindow(BaseWindow):
         grid.addWidget(self.restart_btn, 1, 1)
         root.addLayout(grid)
 
-        apps_box = QGroupBox("التطبيقات المفتوحة على الجهاز الآخر")
+        apps_box = QGroupBox("التطبيقات المفتوحة على التطبيق الآخر")
         apps = QVBoxLayout(apps_box)
         tools = QHBoxLayout()
         self.refresh_btn = QPushButton("🔄 تحديث القائمة")
@@ -1619,7 +1709,7 @@ class ControllerWindow(BaseWindow):
         self.rules_btn = QPushButton("⚙️ القواعد")
         self.rules_btn.setObjectName("btnGhost")
         self.rules_btn.setToolTip("عرض قواعد الحظر والوقت وحذفها")
-        self.rules_btn.clicked.connect(self._show_rules)
+        self.rules_btn.clicked.connect(self._goto_rules)
         tools.addWidget(self.rules_btn)
 
         self.search_edit = QLineEdit()
@@ -1650,42 +1740,129 @@ class ControllerWindow(BaseWindow):
         kill_row.addStretch(1)
         apps.addLayout(kill_row)
         root.addWidget(apps_box, stretch=1)
+        return page
 
-        self.line_lbl = QLabel(
-            "اربط جهازاً بالرمز ال6 أرقام لبدء التحكم — يعمل عبر الإنترنت من أي مكان.")
-        self.line_lbl.setObjectName("line")
-        self.line_lbl.setWordWrap(True)
-        root.addWidget(self.line_lbl)
+    # ── قسم3: القواعد — عرض وحذف ──────────────────────────────────
+    def _build_rules_page(self) -> QWidget:
+        page = QWidget()
+        v = QVBoxLayout(page)
+        title = QLabel("⚙️ قواعد الحظر وحدود الوقت")
+        title.setObjectName("header")
+        v.addWidget(title)
+        hint = QLabel(
+            "🚫 حظر: يُغلق فوراً ولن يُفتح مجدداً.\n"
+            "⏱ حد وقت: دقائق يومية — تنبيه كل دقيقة في آخر5 دقائق "
+            "ثم يُمنع من الفتح. تُصفَّر العدّادات يومياً.")
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+        btns = QHBoxLayout()
+        self.rules_refresh_btn = QPushButton("🔄 تحديث")
+        self.rules_refresh_btn.setObjectName("btnRefresh")
+        self.rules_refresh_btn.clicked.connect(self._refresh_rules)
+        btns.addWidget(self.rules_refresh_btn)
+        self.rules_del_btn = QPushButton("🗑 حذف المحدد")
+        self.rules_del_btn.setObjectName("btnKill")
+        self.rules_del_btn.clicked.connect(self._delete_rule)
+        btns.addWidget(self.rules_del_btn)
+        btns.addStretch(1)
+        v.addLayout(btns)
+        self.rules_list = QListWidget()
+        self.rules_list.setStyleSheet(
+            "QListWidget{background:#0f172a;color:#e2e8f0;"
+            "border:1px solid #334155;border-radius:8px;padding:4px;}"
+            "QListWidget::item{padding:9px;border-radius:6px;}"
+            "QListWidget::item:selected{background:#1d4ed8;}")
+        v.addWidget(self.rules_list, stretch=1)
+        return page
 
-        bottom = QHBoxLayout()
-        switch_btn = QPushButton("تغيير الدور")
-        switch_btn.setObjectName("btnGhost")
-        switch_btn.clicked.connect(self.request_switch_role)
-        bottom.addWidget(switch_btn)
-        pass_btn = QPushButton("🔑 كلمة المرور")
-        pass_btn.setObjectName("btnGhost")
-        pass_btn.setToolTip("تعيين أو تغيير كلمة مرور الخروج (حماية ضد السرقة)")
-        pass_btn.clicked.connect(
-            lambda: self._prompt_new_password(verify_old=True))
-        bottom.addWidget(pass_btn)
-        bottom.addStretch(1)
-        ver_lbl = QLabel(f"v{APP_VERSION}")
-        ver_lbl.setObjectName("hint")
-        bottom.addWidget(ver_lbl)
-        quit_btn = QPushButton("🚪 خروج")
-        quit_btn.setObjectName("danger")
-        quit_btn.setStyleSheet("min-height: 30px; padding: 5px 16px;")
-        quit_btn.clicked.connect(self.quit_from_tray)
-        bottom.addWidget(quit_btn)
-        root.addLayout(bottom)
+    # ── التنقل بين الأقسام ────────────────────────────────────────
+    def _goto_home(self) -> None:
+        self.stack.setCurrentIndex(0)
+        self._sync_devices_list()
 
-        self._control_widgets = [
-            self.lock_btn, self.clean_btn, self.shutdown_btn, self.restart_btn,
-            self.cancel_btn, self.refresh_btn, self.kill_btn, self.delay_spin,
-            self.block_btn, self.limit_btn, self.rules_btn,
-        ]
-        for widget in self._control_widgets:
-            widget.setEnabled(False)
+    def _goto_control(self) -> None:
+        self.stack.setCurrentIndex(1)
+
+    def _goto_rules(self) -> None:
+        self.stack.setCurrentIndex(2)
+        self._refresh_rules()
+
+    def _sync_devices_list(self) -> None:
+        """تحديث قائمة التطبيقات المرتبطة في الشاشة الرئيسية."""
+        if not hasattr(self, "devices_list"):
+            return
+        self.devices_list.clear()
+        current_session = None
+        dev = self._current_device()
+        if dev:
+            current_session = dev.get("session_id")
+        for i, d in enumerate(self._devices):
+            active = d.get("session_id") == current_session
+            mark = "●" if active else "○"
+            item = QListWidgetItem(f"{mark}  {d.get('name')}")
+            item.setData(Qt.ItemDataRole.UserRole, i)
+            self.devices_list.addItem(item)
+
+    def _home_device_clicked(self, item) -> None:
+        idx = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(idx, int) and 0 <= idx < len(self._devices):
+            self.device_combo.setCurrentIndex(idx)
+        self.stack.setCurrentIndex(1)
+
+    # ── قسم القواعد: جلب وحذف ─────────────────────────────────────
+    def _refresh_rules(self) -> None:
+        if not self._conn_ready():
+            self._status("لا يوجد تطبيق مربوط — اضغط «🔗 ربط تطبيق» أولاً")
+            return
+        self._async(lambda: self.relay.request("get_rules", timeout=15),
+                    on_ok=self._fill_rules)
+
+    def _fill_rules(self, data: dict) -> None:
+        self.rules_list.clear()
+        blocked = list(data.get("blocked") or [])
+        limits = dict(data.get("limits") or {})
+        for n in blocked:
+            it = QListWidgetItem(f"🚫 {n}")
+            it.setData(Qt.ItemDataRole.UserRole, ("block", n))
+            self.rules_list.addItem(it)
+        for n, r in limits.items():
+            used = int(float(r.get("used") or 0) // 60)
+            it = QListWidgetItem(
+                f"⏱ {n} — {r.get('minutes')} دقيقة/يوم (استُخدم {used})")
+            it.setData(Qt.ItemDataRole.UserRole, ("limit", n))
+            self.rules_list.addItem(it)
+        if not blocked and not limits:
+            it = QListWidgetItem(
+                "لا توجد قواعد — اختر تطبيقاً من «💻 قسم التحكم» "
+                "ثم «🚫 حظر» أو «⏱ حد وقت»")
+            it.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.rules_list.addItem(it)
+
+    def _delete_rule(self) -> None:
+        item = self.rules_list.currentItem()
+        data = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if not isinstance(data, tuple):
+            QMessageBox.information(self, "القواعد",
+                                    "اختر قاعدة من القائمة أولاً.")
+            return
+        _kind, name = data
+        answer = QMessageBox.question(
+            self, "حذف قاعدة",
+            f"حذف القاعدة الخاصة بـ«{name}»؟\n"
+            "سيعود التطبيق متاحاً بالكامل (إلغاء الحظر/الحد).",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if not self._conn_ready():
+            return
+        self._async(
+            lambda: self.relay.request("remove_rule", {"name": name},
+                                       timeout=15),
+            on_ok=lambda d: (self._status(
+                f"✔ أُزيلت القاعدة: {d.get('removed', name)}"),
+                self._refresh_rules()))
 
     # ── مساعدات عامة ───────────────────────────────────────────────
     def _status(self, message: str) -> None:
@@ -1734,6 +1911,7 @@ class ControllerWindow(BaseWindow):
             self.status_lbl.setText("● لا يوجد جهاز مربوط")
             self.status_lbl.setStyleSheet("color:#94a3b8;")
             self._set_controls(False)
+        self._sync_devices_list()
 
     def _on_device_changed(self, _index: int) -> None:
         dev = self._current_device()
@@ -1994,39 +2172,6 @@ class ControllerWindow(BaseWindow):
             on_ok=lambda d: self._status(
                 f"⏱ تم تحديد {d.get('minutes')} دقيقة/يوم لـ"
                 f"«{d.get('limit', name)}»"))
-
-    def _show_rules(self) -> None:
-        if not self._conn_ready():
-            return
-
-        def got(data: dict) -> None:
-            blocked = list(data.get("blocked") or [])
-            limits = dict(data.get("limits") or {})
-            lines = [f"🚫 {n}" for n in blocked]
-            for n, r in limits.items():
-                used_min = int(float(r.get("used") or 0) // 60)
-                lines.append(f"⏱ {n} — {r.get('minutes')} دقيقة/يوم"
-                             f" (استُخدم {used_min})")
-            text = "\n".join(lines) if lines else "لا توجد قواعد حالياً"
-            QMessageBox.information(self, "قواعد الحظر والوقت", text)
-            names = [f"🚫 {n}" for n in blocked] + [f"⏱ {n}" for n in limits]
-            if not names:
-                return
-            choice, ok2 = QInputDialog.getItem(
-                self, "إدارة القواعد",
-                "اختر قاعدة لحذفها (أو «لا شيء»):",
-                ["لا شيء"] + names, 0, False)
-            if not ok2 or choice == "لا شيء":
-                return
-            target = choice.split(" ", 1)[1].strip() if " " in choice else choice
-            self._async(
-                lambda: self.relay.request("remove_rule", {"name": target},
-                                           timeout=15),
-                on_ok=lambda d: self._status(
-                    f"✔ أُزيلت القاعدة: {d.get('removed', target)}"))
-
-        self._async(lambda: self.relay.request("get_rules", timeout=15),
-                    on_ok=got)
 
     def _power(self, restart: bool) -> None:
         if not self._conn_ready():
