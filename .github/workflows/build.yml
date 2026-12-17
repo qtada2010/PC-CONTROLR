@@ -43,12 +43,23 @@ jobs:
           fi
 
       - name: Build EXE
-        run: >
-          pyinstaller --noconfirm --clean --onefile --noconsole
-          --icon assets/icon.ico
-          --version-file version_info.txt
-          --add-data "assets/icon.png;assets"
-          --name PC-CONTROLR app.py
+        shell: bash
+        run: |
+          pyinstaller --noconfirm --clean --onefile --noconsole \
+            --icon assets/icon.ico \
+            --version-file version_info.txt \
+            --add-data "assets/icon.png;assets" \
+            --name PC-CONTROLR app.py 2>&1 | tee build-output.txt
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            {
+              echo "### فشل بناء EXE (exit=$status)"
+              echo '```'
+              tail -n 60 build-output.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Upload to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
