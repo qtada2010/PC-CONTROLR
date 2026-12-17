@@ -26,7 +26,21 @@ jobs:
           pip install -r requirements.txt pyinstaller
 
       - name: Run tests
-        run: python tests/smoke_test.py
+        shell: bash
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python -u tests/smoke_test.py 2>&1 | tee test-output.txt
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            {
+              echo "### فشل الاختبار (exit=$status)"
+              echo '```'
+              tail -n 80 test-output.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Build EXE
         run: pyinstaller --noconfirm --clean --onefile --noconsole --name PC-CONTROLR app.py
