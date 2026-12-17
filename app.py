@@ -411,6 +411,10 @@ def load_settings() -> dict:
                                if isinstance(d, dict) and d.get("session_id")]
     else:
         SETTINGS["devices"] = []
+    if not isinstance(SETTINGS.get("blocked_apps"), list):
+        SETTINGS["blocked_apps"] = []
+    if not isinstance(SETTINGS.get("app_limits"), dict):
+        SETTINGS["app_limits"] = {}
     return SETTINGS
 
 
@@ -586,17 +590,76 @@ def cancel_power() -> dict:
     return {"message": "تم إلغاء الإيقاف المجدول"}
 
 
+def _windows_window_apps() -> list[dict]:
+    """النوافذ الظاهرة — تُظهر تطبيقات لا يُظهرها مدير المهام بوضوح
+    (ألعاب من مشغّلات، UWP، ...) مع عنوان النافذة الحقيقي."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    out: list[dict] = []
+    seen: set[int] = set()
+    deny = {"program manager"}
+    ENUM = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND,
+                              wintypes.LPARAM)
+
+    def cb(hwnd, _l):
+        try:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            cloaked = wintypes.DWORD(0)       # نوافذ UWP المخفية
+            if ctypes.windll.dwmapi.DwmGetWindowAttribute(
+                    hwnd, 14, ctypes.byref(cloaked), 4) == 0 and cloaked.value:
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value.strip()
+            if not title or title.lower() in deny:
+                return True
+            pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value in (0, 4, os.getpid()) or pid.value in seen:
+                return True
+            seen.add(pid.value)
+            out.append({"title": title[:90], "pid": int(pid.value)})
+        except Exception:
+            pass
+        return True
+
+    try:
+        user32.EnumWindows(ENUM(cb), 0)
+    except Exception:
+        return []
+    return out
+
+
 def list_processes() -> list[dict]:
     procs: list[dict] = []
     if IS_WINDOWS:
-        code, out, err = _run(["tasklist", "/FO", "CSV", "/NH"])
-        if code != 0:
-            raise CommandError(f"تعذر جلب قائمة التطبيقات: {(err or out).strip()}")
-        for row in csv.reader(io.StringIO(out)):
-            if len(row) < 5 or not row[1].strip().isdigit():
-                continue
-            procs.append({"name": row[0].strip(), "pid": int(row[1]),
-                          "session": row[2].strip(), "mem": row[4].strip()})
+        # خريطة معرّف ← (اسم التنفيذ، الذاكرة) من tasklist
+        info: dict[int, tuple[str, str]] = {}
+        try:
+            code, out, _err = _run(["tasklist", "/FO", "CSV", "/NH"])
+            if code == 0:
+                for row in csv.reader(io.StringIO(out)):
+                    if len(row) >= 5 and row[1].strip().isdigit():
+                        info[int(row[1])] = (row[0].strip(), row[4].strip())
+        except Exception:
+            pass
+        for appw in _windows_window_apps():
+            exe, mem = info.get(appw["pid"], ("", ""))
+            procs.append({"name": appw["title"], "pid": appw["pid"],
+                          "session": "-", "mem": mem or "-",
+                          "proc": exe.lower()})
+        if not procs:
+            # احتياطي: كل العمليات إن لم تُوجد نوافذ ظاهرة
+            for pid, (exe, mem) in info.items():
+                procs.append({"name": exe, "pid": pid, "session": "-",
+                              "mem": mem, "proc": exe.lower()})
+        if not procs:
+            raise CommandError("تعذر جلب قائمة التطبيقات")
     else:
         code, out, err = _run(["ps", "-eo", "pid=,comm=,rss="])
         if code != 0:
@@ -605,8 +668,10 @@ def list_processes() -> list[dict]:
             parts = line.split(None, 2)
             if len(parts) < 3 or not parts[0].isdigit():
                 continue
-            procs.append({"name": os.path.basename(parts[1]), "pid": int(parts[0]),
-                          "session": "-", "mem": f"{int(parts[2]):,} K"})
+            comm = os.path.basename(parts[1])
+            procs.append({"name": comm, "pid": int(parts[0]),
+                          "session": "-", "mem": f"{int(parts[2]):,} K",
+                          "proc": comm.lower()})
     procs.sort(key=lambda p: p["name"].lower())
     return procs
 
@@ -659,6 +724,40 @@ def close_user_apps() -> dict:
     return {"killed": killed, "failed": failed}
 
 
+def _exe_of_pid(pid: int) -> str | None:
+    """اسم ملف التنفيذ لمعرّف عملية — لبناء قواعد الحظر والوقت."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if IS_WINDOWS:
+        try:
+            code, out, _err = _run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                timeout=10)
+            if code == 0:
+                for row in csv.reader(io.StringIO(out)):
+                    if len(row) >= 2 and row[1].strip().isdigit():
+                        return os.path.basename(row[0]).strip().lower()
+        except Exception:
+            pass
+        return None
+    try:
+        with open(f"/proc/{pid}/comm", encoding="utf-8") as fh:
+            return fh.read().strip().lower()
+    except OSError:
+        return None
+
+
+def _rule_name(params: dict) -> str:
+    """اسم التطبيق للقاعدة: من المعرّف أو من الاسم المباشر."""
+    if params.get("pid") is not None:
+        name = _exe_of_pid(params.get("pid"))
+        if name:
+            return name
+    return str(params.get("name") or "").strip().lower()
+
+
 def handle_command(cmd: str, params: dict) -> dict:
     if cmd == "ping":
         return ping_info()
@@ -676,6 +775,53 @@ def handle_command(cmd: str, params: dict) -> dict:
         return kill_process(params)
     if cmd == "close_user_apps":
         return close_user_apps()
+    if cmd == "block_app":
+        name = _rule_name(params)
+        if not name:
+            raise CommandError("لم يُحدد تطبيق للحظر")
+        blocked = SETTINGS.setdefault("blocked_apps", [])
+        if name not in blocked:
+            blocked.append(name)
+            save_settings()
+        return {"blocked": name}
+    if cmd == "set_limit":
+        name = _rule_name(params)
+        minutes = int(params.get("minutes") or 0)
+        if not name:
+            raise CommandError("لم يُحدد تطبيق")
+        if minutes < 1 or minutes > 1440:
+            raise CommandError("المدة بين1 و1440 دقيقة")
+        limits = SETTINGS.setdefault("app_limits", {})
+        limits[name] = {"minutes": minutes, "used": 0,
+                        "date": time.strftime("%Y-%m-%d"),
+                        "last_t": time.time(), "last_warn": 0,
+                        "expired_notified": False}
+        save_settings()
+        return {"limit": name, "minutes": minutes}
+    if cmd == "get_rules":
+        limits_out = {}
+        for key, val in (SETTINGS.get("app_limits") or {}).items():
+            if isinstance(val, dict):
+                limits_out[key] = {"minutes": val.get("minutes"),
+                                   "used": val.get("used"),
+                                   "date": val.get("date")}
+        return {"blocked": list(SETTINGS.get("blocked_apps") or []),
+                "limits": limits_out}
+    if cmd == "remove_rule":
+        name = str(params.get("name") or "").strip().lower()
+        removed = False
+        blocked = SETTINGS.setdefault("blocked_apps", [])
+        limits = SETTINGS.setdefault("app_limits", {})
+        if name in blocked:
+            blocked.remove(name)
+            removed = True
+        if name in limits:
+            del limits[name]
+            removed = True
+        if not removed:
+            raise CommandError("لا توجد قاعدة بهذا الاسم")
+        save_settings()
+        return {"removed": name}
     raise CommandError(f"أمر غير معروف: {cmd}")
 
 
@@ -911,6 +1057,9 @@ class AgentWindow(BaseWindow):
         self._start_relay()
         if self.bus.connected:
             self._enqueue_conn(True)
+        self._block_notified: dict[str, float] = {}
+        self._rules_stop = False
+        self._start_rules_engine()
 
         self._drain_timer = QTimer(self)
         self._drain_timer.setInterval(100)
@@ -1010,12 +1159,131 @@ class AgentWindow(BaseWindow):
             on_probe=lambda: self._enqueue("📩 وصل طلب ربط — انتظر رسالة النجاح في جهاز التحكم"),
         )
 
+    # ── محرّك الحظر وحدود الوقت (مستمر على الجهاز) ──────────────
+    def _start_rules_engine(self) -> None:
+        def loop() -> None:
+            while not self._rules_stop:
+                try:
+                    self._rules_tick()
+                except Exception:
+                    pass
+                time.sleep(10)
+
+        threading.Thread(target=loop, daemon=True).start()
+
+    def _notify_rules(self, text: str) -> None:
+        """تنبيه محلي (سطر + بالون) + للجهاز المتحكّم به عبر الحدث."""
+        self._enqueue(text)
+        self._ui_q.put(("warn", text, None))
+        if self.relay is not None:
+            try:
+                self.relay.publish_event(text)
+            except Exception:
+                pass
+
+    def _rules_tick(self) -> None:
+        """كل10 ثوانٍ: إغلاق المحظور + احتساب الوقت + تنبيه آخر5 دقائق."""
+        if not IS_WINDOWS:
+            return                      # وضع التطوير/الاختبارات: بلا تنفيذ
+        now = time.time()
+        today = time.strftime("%Y-%m-%d")
+        changed = False
+        blocked = [str(b) for b in (SETTINGS.get("blocked_apps") or [])]
+        limits = SETTINGS.get("app_limits")
+        if not isinstance(limits, dict):
+            limits = {}
+            SETTINGS["app_limits"] = limits
+        try:
+            procs = list_processes()
+        except Exception:
+            return
+        running: dict[str, list[int]] = {}
+        for p in procs:
+            exe = str(p.get("proc") or p.get("name") or "").strip().lower()
+            if exe:
+                running.setdefault(exe, []).append(int(p.get("pid") or 0))
+
+        def _kill(name: str) -> None:
+            for pid in running.get(name, []):
+                if pid in (0, os.getpid()):
+                    continue
+                try:
+                    _run(["taskkill", "/PID", str(pid), "/F"], timeout=10)
+                except Exception:
+                    pass
+
+        # 🚫 الحظر: أي ظهور لتطبيق محظور = إغلاق فوري
+        for name in blocked:
+            if name in running:
+                _kill(name)
+                if now - self._block_notified.get(name, 0) >= 60:
+                    self._block_notified[name] = now
+                    self._notify_rules(f"🚫 «{name}» محظور — أُغلق فوراً")
+
+        # ⏱ حدود الوقت اليومية
+        for name, rec in list(limits.items()):
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("date") != today:
+                rec["date"] = today
+                rec["used"] = 0
+                rec["last_warn"] = 0
+                rec["expired_notified"] = False
+                changed = True
+            limit_s = int(rec.get("minutes") or 0) * 60
+            if limit_s <= 0:
+                continue
+            last_t = float(rec.get("last_t") or now)
+            is_running = name in running
+            if is_running:
+                delta = max(0.0, min(now - last_t, 30.0))
+                rec["used"] = float(rec.get("used") or 0.0) + delta
+                changed = True
+            rec["last_t"] = now
+            used = float(rec.get("used") or 0.0)
+            remaining = limit_s - used
+            if remaining <= 0:
+                if is_running:
+                    _kill(name)
+                if not rec.get("expired_notified"):
+                    rec["expired_notified"] = True
+                    changed = True
+                    self._notify_rules(
+                        f"⏱ انتهى وقت «{name}» اليوم — تم منعه من الفتح")
+            else:
+                if rec.get("expired_notified"):
+                    rec["expired_notified"] = False
+                    changed = True
+                # ⚠ تنبيه كل دقيقة في آخر5 دقائق أثناء استخدام التطبيق
+                if is_running and remaining <= 300:
+                    last_warn = float(rec.get("last_warn") or 0)
+                    if now - last_warn >= 60:
+                        rec["last_warn"] = now
+                        changed = True
+                        mins = max(1, int(remaining // 60))
+                        self._notify_rules(
+                            f"⏱ تنبيه: باقي {mins} دقيقة على «{name}»")
+        if changed:
+            save_settings()
+
     def _run_command(self, cmd: str, params: dict) -> dict:
+        # حماية البيانات: تنبيه قبل أي إجراء خطر على الجهاز
+        if cmd in ("shutdown", "restart"):
+            try:
+                delay = int((params or {}).get("delay") or 30)
+            except (TypeError, ValueError):
+                delay = 30
+            action = "إعادة التشغيل" if cmd == "restart" else "إيقاف التشغيل"
+            self._ui_q.put(("warn",
+                            f"⚠ سيتم {action} بعد {delay} ثانية — "
+                            "احفظ عملك المفتوح الآن!", None))
         data = handle_command(cmd, params)
         names = {"ping": "فحص الاتصال", "lock": "قفل الشاشة",
                  "shutdown": "إيقاف التشغيل", "restart": "إعادة التشغيل",
                  "cancel": "إلغاء الإيقاف", "list_processes": "عرض التطبيقات",
-                 "kill": "إغلاق تطبيق", "close_user_apps": "إغلاق كل التطبيقات"}
+                 "kill": "إغلاق تطبيق", "close_user_apps": "إغلاق كل التطبيقات",
+                 "block_app": "حظر تطبيق", "set_limit": "تحديد وقت",
+                 "get_rules": "عرض القواعد", "remove_rule": "إزالة قاعدة"}
         self._enqueue(f"✔ {names.get(cmd, cmd)}")
         return data
 
@@ -1042,6 +1310,13 @@ class AgentWindow(BaseWindow):
                 else:
                     self.net_lbl.setText("🔁 يعيد الاتصال بالإنترنت...")
                     self.net_lbl.setStyleSheet("color:#fbbf24;")
+            elif kind == "warn":
+                try:
+                    if self._tray is not None:
+                        self._tray.showMessage("PC-CONTROLR ⚠", str(a),
+                                               self._tray.icon(), 7000)
+                except Exception:
+                    pass
 
     def _copy_code(self) -> None:
         QApplication.clipboard().setText(SETTINGS["code"])
@@ -1064,6 +1339,7 @@ class AgentWindow(BaseWindow):
         self._enqueue("🔄 تم إنشاء رمز جديد — الأجهزة القديمة تحتاج ربطاً جديداً")
 
     def _real_close(self) -> None:
+        self._rules_stop = True
         try:
             if self.relay is not None:
                 self.relay.bus.stop()
@@ -1199,6 +1475,27 @@ class ControllerWindow(BaseWindow):
         self.refresh_btn.setObjectName("btnRefresh")
         self.refresh_btn.clicked.connect(self._refresh)
         tools.addWidget(self.refresh_btn)
+
+        self.block_btn = QPushButton("🚫 حظر")
+        self.block_btn.setObjectName("btnKill")
+        self.block_btn.setToolTip(
+            "حظر التطبيق المحدد — يُغلق فوراً ولن يُسمح بفتحه")
+        self.block_btn.clicked.connect(self._block_app)
+        tools.addWidget(self.block_btn)
+
+        self.limit_btn = QPushButton("⏱ حد وقت")
+        self.limit_btn.setObjectName("btnCancel")
+        self.limit_btn.setToolTip(
+            "حدّ وقت يومي للتطبيق — بعد الانتهاء يُمنع من الفتح")
+        self.limit_btn.clicked.connect(self._set_limit)
+        tools.addWidget(self.limit_btn)
+
+        self.rules_btn = QPushButton("⚙️ القواعد")
+        self.rules_btn.setObjectName("btnGhost")
+        self.rules_btn.setToolTip("عرض قواعد الحظر والوقت وحذفها")
+        self.rules_btn.clicked.connect(self._show_rules)
+        tools.addWidget(self.rules_btn)
+
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("🔍 ابحث عن اسم تطبيق…")
         self.search_edit.setClearButtonEnabled(True)
@@ -1259,6 +1556,7 @@ class ControllerWindow(BaseWindow):
         self._control_widgets = [
             self.lock_btn, self.clean_btn, self.shutdown_btn, self.restart_btn,
             self.cancel_btn, self.refresh_btn, self.kill_btn, self.delay_spin,
+            self.block_btn, self.limit_btn, self.rules_btn,
         ]
         for widget in self._control_widgets:
             widget.setEnabled(False)
@@ -1490,6 +1788,109 @@ class ControllerWindow(BaseWindow):
         self._async(lambda: self.relay.request("lock", timeout=10),
                     on_ok=lambda d: self._status(f"✔ {d.get('message', 'تم القفل')}"))
 
+    def _selected_proc(self):
+        """(اسم التطبيق، المعرّف) للصف المحدد أو None."""
+        items = self.table.selectedItems()
+        if not items:
+            QMessageBox.information(self, "تطبيقات",
+                                    "اختر تطبيقاً من القائمة أولاً.")
+            return None
+        row = items[0].row()
+        name_item = self.table.item(row, 0)
+        pid_item = self.table.item(row, 1)
+        if name_item is None or pid_item is None:
+            return None
+        try:
+            return name_item.text(), int(pid_item.text())
+        except ValueError:
+            return None
+
+    def _block_app(self) -> None:
+        sel = self._selected_proc()
+        if not sel:
+            return
+        name, pid = sel
+        answer = QMessageBox.question(
+            self, "حظر تطبيق",
+            f"حظر «{name}»؟\n"
+            "سيُغلق فوراً إن كان يعمل ولن يُسمح بفتحه مجدداً.\n"
+            "⚠ احفظ بياناتك المفتوحة في هذا التطبيق أولاً!\n\n"
+            "هل تريد المتابعة؟",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if not self._conn_ready():
+            return
+        self._status(f"… إرسال أمر حظر «{name}»")
+        self._async(
+            lambda: self.relay.request("block_app", {"pid": pid}, timeout=15),
+            on_ok=lambda d: self._status(
+                f"🚫 تم الحظر: {d.get('blocked', name)}"))
+
+    def _set_limit(self) -> None:
+        sel = self._selected_proc()
+        if not sel:
+            return
+        name, pid = sel
+        minutes, ok = QInputDialog.getInt(
+            self, "حد وقت الاستخدام",
+            f"دقائق الاستخدام اليومية لـ«{name}» (1–1440):",
+            30, 1, 1440, 5)
+        if not ok:
+            return
+        answer = QMessageBox.question(
+            self, "حد وقت",
+            f"تحديد {minutes} دقيقة يومياً لـ«{name}»؟\n"
+            "بعد الانتهاء يُمنع من الفتح، ويظهر تنبيه كل دقيقة\n"
+            "في آخر5 دقائق أثناء الاستخدام.\n\nهل تريد المتابعة؟",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if not self._conn_ready():
+            return
+        self._async(
+            lambda: self.relay.request(
+                "set_limit", {"pid": pid, "minutes": int(minutes)},
+                timeout=15),
+            on_ok=lambda d: self._status(
+                f"⏱ تم تحديد {d.get('minutes')} دقيقة/يوم لـ"
+                f"«{d.get('limit', name)}»"))
+
+    def _show_rules(self) -> None:
+        if not self._conn_ready():
+            return
+
+        def got(data: dict) -> None:
+            blocked = list(data.get("blocked") or [])
+            limits = dict(data.get("limits") or {})
+            lines = [f"🚫 {n}" for n in blocked]
+            for n, r in limits.items():
+                used_min = int(float(r.get("used") or 0) // 60)
+                lines.append(f"⏱ {n} — {r.get('minutes')} دقيقة/يوم"
+                             f" (استُخدم {used_min})")
+            text = "\n".join(lines) if lines else "لا توجد قواعد حالياً"
+            QMessageBox.information(self, "قواعد الحظر والوقت", text)
+            names = [f"🚫 {n}" for n in blocked] + [f"⏱ {n}" for n in limits]
+            if not names:
+                return
+            choice, ok2 = QInputDialog.getItem(
+                self, "إدارة القواعد",
+                "اختر قاعدة لحذفها (أو «لا شيء»):",
+                ["لا شيء"] + names, 0, False)
+            if not ok2 or choice == "لا شيء":
+                return
+            target = choice.split(" ", 1)[1].strip() if " " in choice else choice
+            self._async(
+                lambda: self.relay.request("remove_rule", {"name": target},
+                                           timeout=15),
+                on_ok=lambda d: self._status(
+                    f"✔ أُزيلت القاعدة: {d.get('removed', target)}"))
+
+        self._async(lambda: self.relay.request("get_rules", timeout=15),
+                    on_ok=got)
+
     def _power(self, restart: bool) -> None:
         if not self._conn_ready():
             return
@@ -1497,9 +1898,12 @@ class ControllerWindow(BaseWindow):
         delay = self.delay_spin.value()
         action = "إعادة التشغيل" if restart else "إيقاف التشغيل"
         answer = QMessageBox.question(
-            self, "تأكيد",
-            f"هل تريد {action} «{dev.get('name')}» بعد {delay} ثانية؟\n"
-            "يمكنك الإلغاء من زر «✖ إلغاء الإيقاف المجدول».",
+            self, "تأكيد — حماية البيانات",
+            f"⚠ احفظ بياناتك المفتوحة على «{dev.get('name')}» أولاً!\n"
+            f"سيتم {action} بعد {delay} ثانية — ستُغلق كل التطبيقات\n"
+            "وستحذّرك ويندوز لحفظ أعمالك قبل الإغلاق.\n\n"
+            "هل تريد المتابعة؟\n"
+            "(الإلغاء لاحقاً من زر «✖ إلغاء الإيقاف المجدول»)",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
@@ -1593,7 +1997,9 @@ class ControllerWindow(BaseWindow):
         answer = QMessageBox.question(
             self, "إغلاق كل التطبيقات",
             "سيتم إغلاق كل تطبيقاتك المفتوحة على الجهاز الآخر\n"
-            "ما عدا ويندوز وخدماته.\n\nهل تريد المتابعة؟",
+            "ما عدا ويندوز وخدماته.\n"
+            "⚠ احفظ عملك المفتوح أولاً لضمان عدم ضياع البيانات!\n\n"
+            "هل تريد المتابعة؟",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
