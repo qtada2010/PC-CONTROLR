@@ -14,7 +14,10 @@ PC-CONTROLR — تطبيق التحكم بجهاز كمبيوتر آخر عبر 
 
 from __future__ import annotations
 
+import base64
 import csv
+import hashlib
+import hmac
 import io
 import json
 import locale
@@ -30,6 +33,80 @@ import tempfile
 import threading
 import time
 import traceback
+
+# ═══════════════════════════════════════════════════════════════════════
+#  أوضاع خاصة بلا واجهة (تعمل قبل تحميل أي مكتبات رسومية)
+#  الحارس: يعيد تشغيل التطبيق إن أُغلق قسراً — لسرقة الجهاز مثلاً
+# ═══════════════════════════════════════════════════════════════════════
+EXIT_REQ = os.path.join(tempfile.gettempdir(), "PC-CONTROLR-exit.req")
+WATCHDOG_MUTEX = "Local\\PC-CONTROLR-Watchdog"
+INSTANCE_MUTEX = "Local\\PC-CONTROLR-Instance"
+
+
+def _watchdog_main() -> int:
+    """حارس صامت: إن مات التطبيق يُعيد تشغيله خلال3 ثوانٍ."""
+    if os.name != "nt":
+        return 0
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.CreateMutexW(None, False, WATCHDOG_MUTEX)
+        if k32.GetLastError() == 183:
+            return 0                    # حارس آخر يعمل أصلاً
+        exe = os.path.abspath(sys.executable)
+        kw: dict = {}
+        if hasattr(subprocess, "CREATE_NO_WINDOW"):
+            kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+        while True:
+            if os.path.exists(EXIT_REQ):  # إغلاق شرعي (بكلمة مرور)
+                try:
+                    os.remove(EXIT_REQ)
+                except OSError:
+                    pass
+                return 0
+            alive = False
+            try:
+                h = k32.OpenMutexW(0x00100000, False, INSTANCE_MUTEX)
+                if h:
+                    k32.CloseHandle(h)
+                    alive = True
+            except Exception:
+                alive = False
+            if not alive:
+                try:
+                    subprocess.Popen([exe], **kw)
+                except OSError:
+                    pass
+            time.sleep(3)
+    except Exception:
+        return 0
+
+
+def _uninstall_mode() -> int:
+    """يشغَّل عند إلغاء التثبيت: يوقف التطبيق والحارس نهائياً."""
+    if not getattr(sys, "frozen", False) or os.name != "nt":
+        return 0
+    try:
+        with open(EXIT_REQ, "w", encoding="utf-8"):
+            pass                        # أخبر الحارس: لا تُعيد تشغيل شيء
+    except OSError:
+        pass
+    time.sleep(4)                       # للحارس أن يرى العلم ويخرج
+    try:
+        kw: dict = {}
+        if hasattr(subprocess, "CREATE_NO_WINDOW"):
+            kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+        subprocess.run(["taskkill", "/F", "/IM", "PC-CONTROLR.exe"],
+                       timeout=15, **kw)
+    except Exception:
+        pass
+    return 0
+
+
+if "--watchdog" in sys.argv:
+    sys.exit(_watchdog_main())
+if "--uninstall" in sys.argv:
+    sys.exit(_uninstall_mode())
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
@@ -353,6 +430,30 @@ def save_settings() -> None:
 load_settings()
 
 
+# ── كلمة مرور الخروج (حماية ضد السرقة) ──────────────────────────────
+def hash_exit_password(password: str, salt: bytes | None = None,
+                       iterations: int = 200_000) -> dict:
+    salt = salt or secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt,
+                             iterations)
+    return {"salt": base64.b64encode(salt).decode("ascii"),
+            "hash": base64.b64encode(dk).decode("ascii"),
+            "iters": iterations}
+
+
+def verify_exit_password(password: str, record) -> bool:
+    if not isinstance(record, dict):
+        return False
+    try:
+        salt = base64.b64decode(str(record["salt"]))
+        expected = base64.b64decode(str(record["hash"]))
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt,
+                                 int(record.get("iters") or 200_000))
+        return hmac.compare_digest(dk, expected)
+    except Exception:
+        return False
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  الأيقونة والخردل
 # ═══════════════════════════════════════════════════════════════════════
@@ -578,6 +679,29 @@ def handle_command(cmd: str, params: dict) -> dict:
     raise CommandError(f"أمر غير معروف: {cmd}")
 
 
+def _ensure_watchdog() -> None:
+    """إن لم يكن الحارس يعمل (أو قُتل) — نشغّله مجدداً فوراً."""
+    if not getattr(sys, "frozen", False) or os.name != "nt":
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenMutexW(0x00100000, False, WATCHDOG_MUTEX)
+        if h:
+            k32.CloseHandle(h)
+            return                      # الحارس يعمل
+    except Exception:
+        return
+    kw: dict = {}
+    if hasattr(subprocess, "CREATE_NO_WINDOW"):
+        kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+    try:
+        subprocess.Popen([os.path.abspath(sys.executable), "--watchdog"],
+                         **kw)
+    except OSError:
+        pass
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  النافذة الأساسية (الخردل + تغيير الدور)
 # ═══════════════════════════════════════════════════════════════════════
@@ -593,6 +717,7 @@ class BaseWindow(QWidget):
         self._tray_note = False
         self._tray = create_tray(self, self.restore_from_tray, self.quit_from_tray)
         self._start_updater()
+        self._start_watchdog_guard()
 
     # ── التحديث التلقائي (صامت تماماً) ───────────────────────────
     def _start_updater(self) -> None:
@@ -605,12 +730,80 @@ class BaseWindow(QWidget):
 
         threading.Thread(target=run, daemon=True).start()
 
+    def _start_watchdog_guard(self) -> None:
+        """كل10 ثوانٍ: نتأكد أن الحارس يعمل (يُعيد تشغيله إن قُتل)."""
+        if not getattr(sys, "frozen", False) or os.name != "nt":
+            return
+        timer = QTimer(self)
+        timer.setInterval(10_000)
+        timer.timeout.connect(_ensure_watchdog)
+        timer.start()
+
+    # ── كلمة مرور الخروج (حماية ضد السرقة) ──────────────────────
+    def _prompt_new_password(self, verify_old: bool = False) -> bool:
+        record = SETTINGS.get("exit_password")
+        if verify_old and isinstance(record, dict) and record.get("hash"):
+            old_pwd, ok = QInputDialog.getText(
+                self, "كلمة مرور الخروج", "أدخل كلمة المرور الحالية:",
+                QLineEdit.EchoMode.Password)
+            if not ok:
+                return False
+            if not verify_exit_password(str(old_pwd), record):
+                QMessageBox.warning(self, "كلمة مرور",
+                                    "كلمة المرور الحالية غير صحيحة")
+                return False
+        new_pwd, ok = QInputDialog.getText(
+            self, "كلمة مرور الخروج",
+            "اختر كلمة مرور تُطلب عند الخروج (حماية ضد السرقة):",
+            QLineEdit.EchoMode.Password)
+        if not ok or not new_pwd:
+            return False
+        again, ok = QInputDialog.getText(
+            self, "كلمة مرور الخروج", "أعد إدخال كلمة المرور:",
+            QLineEdit.EchoMode.Password)
+        if not ok or str(again) != str(new_pwd):
+            QMessageBox.warning(self, "كلمة مرور",
+                                "الكلمتان غير متطابقتين — لم تُحفظ")
+            return False
+        SETTINGS["exit_password"] = hash_exit_password(str(new_pwd))
+        save_settings()
+        QMessageBox.information(self, "كلمة مرور",
+                                "✅ حُفظت كلمة مرور الخروج")
+        return True
+
+    def _confirm_exit(self) -> bool:
+        """True فقط بكلمة مرور صحيحة — وإلا يُمنع الإغلاق."""
+        record = SETTINGS.get("exit_password")
+        if not (isinstance(record, dict) and record.get("hash")):
+            QMessageBox.information(
+                self, "حماية الخروج",
+                "لمنع إغلاق البرنامج بدون إذنك (حماية ضد السرقة):\n"
+                "أنشئ كلمة مرور الآن — ستُطلب عند كل محاولة خروج.")
+            return self._prompt_new_password(verify_old=False)
+        pwd, ok = QInputDialog.getText(
+            self, "خروج", "أدخل كلمة مرور الخروج للسماح بإغلاق البرنامج:",
+            QLineEdit.EchoMode.Password)
+        if not ok:
+            return False
+        if not verify_exit_password(str(pwd), record):
+            QMessageBox.warning(self, "خروج",
+                                "كلمة مرور خاطئة — تم منع الإغلاق ❌")
+            return False
+        return True
+
     def restore_from_tray(self) -> None:
         self.show()
         self.raise_()
         self.activateWindow()
 
     def quit_from_tray(self) -> None:
+        if not self._confirm_exit():
+            return                      # رُفض الإغلاق بكلمة مرور خاطئة
+        try:
+            with open(EXIT_REQ, "w", encoding="utf-8"):
+                pass                    # للحارس: إغلاق شرعي — لا تُعد تشغيل
+        except OSError:
+            pass
         self._force_close = True
         self.close()
 
@@ -781,6 +974,12 @@ class AgentWindow(BaseWindow):
         switch_btn.setObjectName("btnGhost")
         switch_btn.clicked.connect(self.request_switch_role)
         bottom.addWidget(switch_btn)
+        pass_btn = QPushButton("🔑 كلمة المرور")
+        pass_btn.setObjectName("btnGhost")
+        pass_btn.setToolTip("تعيين أو تغيير كلمة مرور الخروج (حماية ضد السرقة)")
+        pass_btn.clicked.connect(
+            lambda: self._prompt_new_password(verify_old=True))
+        bottom.addWidget(pass_btn)
         bottom.addStretch(1)
         ver_lbl = QLabel(f"v{APP_VERSION}")
         ver_lbl.setObjectName("hint")
@@ -1040,6 +1239,12 @@ class ControllerWindow(BaseWindow):
         switch_btn.setObjectName("btnGhost")
         switch_btn.clicked.connect(self.request_switch_role)
         bottom.addWidget(switch_btn)
+        pass_btn = QPushButton("🔑 كلمة المرور")
+        pass_btn.setObjectName("btnGhost")
+        pass_btn.setToolTip("تعيين أو تغيير كلمة مرور الخروج (حماية ضد السرقة)")
+        pass_btn.clicked.connect(
+            lambda: self._prompt_new_password(verify_old=True))
+        bottom.addWidget(pass_btn)
         bottom.addStretch(1)
         ver_lbl = QLabel(f"v{APP_VERSION}")
         ver_lbl.setObjectName("hint")
@@ -1502,6 +1707,10 @@ def main() -> int:
     if not _acquire_single_instance():
         return 0                        # نسخة مفتوحة: ركّزناها وخرجنا
     _install_error_hook()               # قبل أي شيء: صمت تام عند أي خطأ
+    try:
+        os.remove(EXIT_REQ)             # علم إيقاف قديم من جلسة سابقة
+    except OSError:
+        pass
     app = QApplication(sys.argv)
     app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
     app.setFont(QFont("Segoe UI", 11))
@@ -1539,6 +1748,13 @@ def main() -> int:
             sys.excepthook(*sys.exc_info())
     if holder["win"] is None:
         return 0                        # إغلاق صامت — لا نافذة خطأ
+    # بدء التشغيل مع النظام: يعمل صامتاً في الخردل
+    if "--startup" in sys.argv and \
+            SETTINGS.get("role") in ("agent", "controller"):
+        try:
+            holder["win"].hide()
+        except Exception:
+            pass
     _start_focus_watcher(app, holder)
     return app.exec()
 

@@ -287,6 +287,20 @@ def test_protection() -> None:
           not app_mod._is_protected("somegame.exe"))
 
 
+def test_exit_protection() -> None:
+    print("\n[6] حماية الخروج بكلمة مرور + الحارس")
+    rec = app_mod.hash_exit_password("سري123")
+    check("حفظ والتحقق من كلمة صحيحة",
+          app_mod.verify_exit_password("سري123", rec))
+    check("رفض كلمة خاطئة", not app_mod.verify_exit_password("خطأ", rec))
+    check("رفض سجل تالف",
+          not app_mod.verify_exit_password("x", {"salt": "!!"}))
+    check("وضع إلغاء التثبيت آمن في التطوير", app_mod._uninstall_mode() == 0)
+    check("الحارس يتخطى غير ويندوز", app_mod._watchdog_main() == 0)
+    check("مسار علم الإغلاق الشرعي",
+          app_mod.EXIT_REQ.endswith("PC-CONTROLR-exit.req"))
+
+
 def main() -> int:
     print("PC-CONTROLR — اختبار شامل")
     print(f"النظام: {platform.platform()}")
@@ -295,6 +309,7 @@ def main() -> int:
     test_gui()
     test_updater()
     test_protection()
+    test_exit_protection()
     print(f"\nالنتيجة: {PASS} ناجح، {FAIL} فاشل")
     return 1 if FAIL else 0
 
