@@ -1,24 +1,26 @@
 # -*- coding: utf-8 -*-
 """
-PC-CONTROLR — اختبار سريع وآمن
-===============================
-يشغّل خدمة الوكيل على منفذ محلي ويجرب: الأوامر، رفض الرمز الخاطئ،
-البحث التلقائي، ثم يفتح الواجهات بدون شاشة.
+PC-CONTROLR — اختبار شامل وآمن (بدون إنترنت وبدون أوامر خطرة)
+===============================================================
+يختبر: التشفير، الربط بالرمز6 أرقام، الأوامر، رفض الرمز الخاطئ،
+وواجهات البرنامج (بدون شاشة) بربط حقيقي عبر ناقل وهمي.
 
 التشغيل:  python tests/smoke_test.py
-(لا يرسل أي أمر إيقاف حقيقي على أنظمة غير ويندوز — محمي برمجياً)
 """
 
 from __future__ import annotations
 
-import json
 import os
 import platform
-import socket
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+
+# يجب ضبطها قبل استيراد protocol
+os.environ["PC_CONTROLR_TEST_BUS"] = "1"
+os.environ["PC_CONTROLR_KDF_ITERATIONS"] = "1000"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import protocol  # noqa: E402
@@ -40,89 +42,131 @@ def check(name: str, condition: bool, detail: str = "") -> None:
         print(f"  ✘ {name}  {detail}")
 
 
-def test_service() -> None:
-    print("\n[1] خدمة الوكيل والبروتوكول")
-    logs: list[str] = []
-    svc = app_mod.AgentService(code="123456", emit=logs.append,
-                               port=18999, discovery_port=18998)
-    svc.start()
+def fresh_broker() -> None:
+    protocol.FakeBus.reset_broker()
+
+
+def test_crypto() -> None:
+    print("\n[1] التشفير والجلسة")
+    import json
+    from cryptography.fernet import Fernet, InvalidToken
+
+    s1, s2 = protocol.new_session(), protocol.new_session()
+    check("جلستان مختلفتان", s1["id"] != s2["id"])
     try:
-        check("الخادم يستمع", svc.running and svc.port == 18999)
+        Fernet(s1["key"])
+        check("صيغة مفتاح Fernet صحيحة", True)
+    except Exception as exc:  # noqa: BLE001
+        check("صيغة مفتاح Fernet صحيحة", False, str(exc))
 
-        data = protocol.call("127.0.0.1", 18999, "123456", "ping", timeout=5)
-        check("ping يعيد اسم الجهاز", bool(data.get("hostname")), str(data))
+    f = protocol.pairing_fernet("123456", "aabbccdd11223344")
+    token = f.encrypt(json.dumps({"x": 1}).encode())
+    check("تشفير/فك تشفير بالرمز", json.loads(f.decrypt(token))["x"] == 1)
+    try:
+        protocol.pairing_fernet("654321", "aabbccdd11223344").decrypt(token)
+        check("رفض رمز خاطئ", False, "قبِل الرمز الخاطئ!")
+    except InvalidToken:
+        check("رفض رمز خاطئ", True)
 
-        try:
-            protocol.call("127.0.0.1", 18999, "000000", "ping", timeout=5)
-            check("رفض الرمز الخاطئ", False, "لم يُرفض!")
-        except RemoteError as exc:
-            check("رفض الرمز الخاطئ", "الرمز" in str(exc), str(exc))
 
-        data = protocol.call("127.0.0.1", 18999, "123456", "list_processes",
-                             timeout=10)
-        procs = data.get("processes") or []
-        check("قائمة التطبيقات", len(procs) > 0, f"count={len(procs)}")
+def test_pair_and_commands() -> None:
+    print("\n[2] الربط بالأوامر عبر الناقل الوهمي")
+    fresh_broker()
 
-        # الرسائل الكبيرة/الخاطئة لا تُسقط الخادم
-        try:
-            protocol.call("127.0.0.1", 18999, "123456", "explode", timeout=5)
-            check("رفض أمر غير معروف", False, "لم يُرفض!")
-        except RemoteError as exc:
-            check("رفض أمر غير معروف", "غير معروف" in str(exc), str(exc))
+    agent_relay = protocol.Relay(protocol.FakeBus.shared())
+    agent_relay.set_cmd_handler(app_mod.handle_command)
+    session = protocol.new_session()
+    agent_relay.serve(code="123456", agent_id="aabbccdd11223344",
+                      session=session, name="TEST-PC")
+    check("الوكيل يستمع للاستعلامات", True)
 
-        # الإعل عن نفسه (اكتشاف UDP)
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.settimeout(3)
-        try:
-            sock.sendto(protocol.DISCOVERY_MAGIC, ("127.0.0.1", 18998))
-            reply, _addr = sock.recvfrom(4096)
-            info = json.loads(reply.decode("utf-8"))
-            check("الإعلان عن نفسه عبر UDP",
-                  info.get("app") == "PC-CONTROLR"
-                  and info.get("port") == 18999, str(info))
-        except (OSError, ValueError) as exc:
-            check("الإعلان عن نفسه عبر UDP", False, str(exc))
-        finally:
-            sock.close()
+    ctrl = protocol.Relay(protocol.FakeBus.shared())
+    paired = ctrl.pair("123456", timeout=5)
+    check("الربط بالرمز الصحيح", paired.get("name") == "TEST-PC", str(paired))
+    check("جلسة مطابقة للوكيل", paired.get("session_id") == session["id"])
 
-        found = protocol.discover(timeout=1.0, extra_targets=("127.0.0.1",),
-                                  discovery_port=18998)
-        check("البحث التلقائي يجد الجهاز",
-              any(d.get("host") == "127.0.0.1" and d.get("port") == 18999
-                  for d in found), str(found))
+    data = ctrl.request("ping", timeout=5)
+    check("أمر ping", bool(data.get("hostname")), str(data))
 
-        # أوامر خطرة: محمية على غير ويندوز (على ويندوز لا تُختبر لسلامة الجهاز)
-        if not IS_WINDOWS:
-            for cmd, params in (("shutdown", {"delay": 0}),
-                                ("close_user_apps", None)):
-                try:
-                    protocol.call("127.0.0.1", 18999, "123456", cmd,
-                                  params, timeout=5)
-                    check(f"حماية {cmd} على ويندوز فقط", False, "نُفذ!")
-                except RemoteError as exc:
-                    check(f"حماية {cmd} على ويندوز فقط", "ويندوز" in str(exc),
-                          str(exc))
-    finally:
-        svc.stop()
-        check("إيقاف الخادم", not svc.running)
+    data = ctrl.request("list_processes", timeout=10)
+    procs = data.get("processes") or []
+    check("أمر عرض التطبيقات", len(procs) > 0, f"count={len(procs)}")
+
+    try:
+        ctrl.request("explode", timeout=5)
+        check("رفض أمر غير معروف", False, "نُفذ!")
+    except RemoteError as exc:
+        check("رفض أمر غير معروف", "غير معروف" in str(exc), str(exc))
+
+    # رمز خاطئ (بعد فترة الحماية من الاستعلامات1.5 ثانية)
+    time.sleep(1.6)
+    ctrl2 = protocol.Relay(protocol.FakeBus.shared())
+    try:
+        ctrl2.pair("000000", timeout=4)
+        check("رفض رمز خاطئ عند الربط", False, "نُفذ!")
+    except RemoteError as exc:
+        check("رفض رمز خاطئ عند الربط", "الرمز" in str(exc), str(exc))
+
+    # بدون وكيل على الإطلاق
+    fresh_broker()
+    ctrl3 = protocol.Relay(protocol.FakeBus.shared())
+    try:
+        ctrl3.pair("123456", timeout=2)
+        check("انتهت المهلة بلا وكيل", False, "نُفذ!")
+    except RemoteError as exc:
+        check("انتهت المهلة بلا وكيل", "لم يُعثر" in str(exc), str(exc))
+
+    if not IS_WINDOWS:
+        # أوامر خطرة محمية على غير ويندوز
+        for cmd, params in (("shutdown", {"delay": 0}),
+                            ("close_user_apps", None)):
+            try:
+                ctrl.request(cmd, params, timeout=5)
+                check(f"حماية {cmd}", False, "نُفذ!")
+            except (RemoteError, TimeoutError) as exc:
+                check(f"حماية {cmd}", "ويندوز" in str(exc), str(exc))
+
+    # انقطاع الوكيل → مهلة
+    agent_relay.bus.stop()
+    try:
+        ctrl.request("ping", timeout=2)
+        check("كشف انقطاع الوكيل", False, "نُفذ!")
+    except (TimeoutError, RemoteError, ConnectionError):
+        check("كشف انقطاع الوكيل", True)
 
 
 def test_gui() -> None:
-    print("\n[2] الواجهات (بدون شاشة)")
+    print("\n[3] الواجهات وربط حقيقي بين النافذتين")
     try:
         from PySide6.QtWidgets import QApplication
     except Exception as exc:  # noqa: BLE001
         print(f"  ⚠ تم تخطي الواجهات: {exc}")
         return
 
+    fresh_broker()
     qapp = QApplication.instance() or QApplication([])
 
+    # منع أي نافذة حوار من التعليق في وضع الاختبار (بدون شاشة)
+    from PySide6.QtWidgets import QMessageBox
+    QMessageBox.information = lambda *a, **k: QMessageBox.StandardButton.Ok
+    QMessageBox.warning = lambda *a, **k: QMessageBox.StandardButton.Ok
+    QMessageBox.critical = lambda *a, **k: QMessageBox.StandardButton.Ok
+    QMessageBox.question = lambda *a, **k: QMessageBox.StandardButton.Yes
+
     def pump(seconds: float = 0.3) -> None:
-        import time
         deadline = time.time() + seconds
         while time.time() < deadline:
             qapp.processEvents()
             time.sleep(0.02)
+
+    def wait_until(cond, timeout: float = 15.0) -> bool:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            qapp.processEvents()
+            if cond():
+                return True
+            time.sleep(0.03)
+        return cond()
 
     role = app_mod.RoleWindow(lambda _r: None)
     role.show()
@@ -133,38 +177,59 @@ def test_gui() -> None:
 
     ctrl = app_mod.ControllerWindow(lambda _r: None)
     ctrl.show()
-    pump()
+    pump(0.5)
     check("نافذة جهاز التحكم", ctrl.isVisible())
     check("الأزرار معطّلة بلا جهاز", not ctrl.lock_btn.isEnabled())
-    ctrl._ping_done(True, {"hostname": "DESKTOP-DEMO", "user": "ali"})
-    check("الأزرار تُفعَّل عند الاتصال", ctrl.lock_btn.isEnabled())
-    check("حالة الاتصال تعرض الجهاز", "متصل" in ctrl.status_lbl.text(),
-          ctrl.status_lbl.text())
-    ctrl._ping_done(False, "انتهت المهلة")
-    check("الأزرار تُعطَّل عند الانقطاع", not ctrl.lock_btn.isEnabled())
-    ctrl._force_close = True
-    ctrl.close()
+    check("رسالة ترحيب عربية", "اربط" in ctrl.line_lbl.text(),
+          ctrl.line_lbl.text())
 
     agent = app_mod.AgentWindow(lambda _r: None)
     agent.show()
-    pump()
+    pump(0.5)
     check("نافذة الجهاز المُتحكَّم به", agent.isVisible())
-    digits = agent.code_lbl.text().replace(" ", "")
-    check("رمز من 6 أرقام", len(digits) == 6 and digits.isdigit(),
-          agent.code_lbl.text())
-    check("خادم الوكيل يعمل تلقائياً", agent.service.running)
-    check("الأيقونة والخردل لا يُسقطان", agent._tray is None or
-          agent._tray.isVisible())
+    code = (app_mod.SETTINGS.get("code") or "").strip()
+    check("رمز من 6 أرقام", len(code) == 6 and code.isdigit(), code)
+    check("الوكيل يستمع تلقائياً", agent.relay is not None)
+
+    # ربط حقيقي عبر الناقل الوهمي
+    ctrl._pair_with_code(code)
+    check("الربط ينجح بين النافذتين",
+          wait_until(lambda: ctrl.device_combo.count() >= 1, 15),
+          f"devices={ctrl.device_combo.count()}")
+    check("الحالة: متصل", wait_until(lambda: ctrl._online is True, 15),
+          ctrl.status_lbl.text())
+    check("الأزرار تُفعَّل بعد الربط", ctrl.lock_btn.isEnabled())
+    check("اسم الجهاز الظاهر", "متصل" in ctrl.status_lbl.text(),
+          ctrl.status_lbl.text())
+
+    # جدول التطبيقات
+    ctrl._refresh()
+    check("تحديث جدول التطبيقات",
+          wait_until(lambda: ctrl.table.rowCount() > 0, 20),
+          f"rows={ctrl.table.rowCount()}")
+
+    # رمز خاطئ عبر الواجهة
+    ctrl._pair_with_code("999999")
+    pump(0.2)
+    check("رفض رمز خاطئ في الواجهة",
+          wait_until(lambda: "فشل" in ctrl.line_lbl.text()
+                      or "الرمز" in ctrl.line_lbl.text(), 15),
+          ctrl.line_lbl.text())
+
+    # إغلاق فعلي
+    ctrl._force_close = True
+    ctrl.close()
     agent._force_close = True
     agent.close()
-    pump()
-    check("إيقاف الخدمة عند الإغلاق", not agent.service.running)
+    pump(0.3)
+    check("إيقاف ناقل الوكيل عند الإغلاق", not agent.bus.connected)
 
 
 def main() -> int:
-    print("PC-CONTROLR — اختبار سريع")
+    print("PC-CONTROLR — اختبار شامل")
     print(f"النظام: {platform.platform()}")
-    test_service()
+    test_crypto()
+    test_pair_and_commands()
     test_gui()
     print(f"\nالنتيجة: {PASS} ناجح، {FAIL} فاشل")
     return 1 if FAIL else 0
