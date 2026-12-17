@@ -213,6 +213,24 @@ def test_gui() -> None:
           wait_until(lambda: ctrl.table.rowCount() > 0, 20),
           f"rows={ctrl.table.rowCount()}")
 
+    # شريط البحث
+    if ctrl.table.rowCount() > 0:
+        target = ctrl.table.item(0, 0).text()
+        ctrl.search_edit.setText(target)
+        pump(0.15)
+        rows = range(ctrl.table.rowCount())
+        names_ok = all(
+            ctrl.table.isRowHidden(r)
+            or target.lower() in ctrl.table.item(r, 0).text().lower()
+            for r in rows)
+        check("شريط البحث يفلتر القائمة",
+              names_ok and not ctrl.table.isRowHidden(0))
+        ctrl.search_edit.setText("")
+        pump(0.15)
+        check("إفراغ البحث يعيد كل الصفوف",
+              all(not ctrl.table.isRowHidden(r)
+                  for r in range(ctrl.table.rowCount())))
+
     # رمز خاطئ عبر الواجهة
     ctrl._pair_with_code("999999")
     pump(0.2)
@@ -241,6 +259,25 @@ def test_updater() -> None:
     check("لا تحديث في وضع التطوير", not updater.check_and_apply())
 
 
+def test_protection() -> None:
+    print("\n[5] حماية تطبيقات ويندوز وبدء التشغيل")
+    check("استخراج exe من مسار مقتبس",
+          app_mod._exe_names_from_command(
+              r'"C:\Program Files\Foo\foo.exe" --min') == {"foo.exe"})
+    check("استخراج exe من مسار غير مقتبس",
+          app_mod._exe_names_from_command(r"C:\Tools\bar.exe -x") == {"bar.exe"})
+    prot = app_mod.protected_images()
+    needed = {"svchost.exe", "csrss.exe", "winlogon.exe", "userinit.exe",
+              "explorer.exe", "dwm.exe"}
+    check("حماية عمليات ويندوز الأساسية", needed <= prot,
+          str(needed - prot))
+    check("قائمة بدء التشغيل تُقرأ بلا خطأ",
+          isinstance(app_mod._startup_images(), set))
+    check("رفض إغلاق عملية محمية", app_mod._is_protected("explorer.exe"))
+    check("السماح بإغلاق تطبيق عادي",
+          not app_mod._is_protected("somegame.exe"))
+
+
 def main() -> int:
     print("PC-CONTROLR — اختبار شامل")
     print(f"النظام: {platform.platform()}")
@@ -248,6 +285,7 @@ def main() -> int:
     test_pair_and_commands()
     test_gui()
     test_updater()
+    test_protection()
     print(f"\nالنتيجة: {PASS} ناجح، {FAIL} فاشل")
     return 1 if FAIL else 0
 

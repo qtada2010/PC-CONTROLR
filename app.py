@@ -21,6 +21,7 @@ import locale
 import os
 import platform
 import queue
+import re
 import secrets
 import socket
 import subprocess
@@ -32,7 +33,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
-    QInputDialog, QLabel, QMenu, QMessageBox, QPushButton, QSpinBox,
+    QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSpinBox,
     QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -52,7 +53,99 @@ PROTECTED_IMAGES = {
     "searchindexer.exe", "textinputhost.exe", "lockapp.exe", "explorer.exe",
     "audiodg.exe", "spoolsv.exe", "msmpeng.exe", "securityhealthservice.exe",
     "systemsettings.exe", "memcompression", "idle", "system idle process",
+    # مكوّنات نظام إضافية لا يجوز إطفاؤها أبداً
+    "userinit.exe", "logonui.exe", "ctfmon.exe", "consent.exe",
+    "shellappbroker.exe", "appmgmt.exe", "msedgewebview2.exe",
+    "systemsettingsbroker.exe", "startmenuexperiencehost.exe",
 }
+
+
+def _exe_names_from_command(cmd: str) -> set[str]:
+    """استخراج أسماء ملفات .exe من سطر أمر (قيم مفاتيح Run في التسجيل)."""
+    names: set[str] = set()
+    text = str(cmd or "")
+    for match in re.finditer(r'"([^"]+\.exe)"|(\S+\.exe)', text, re.IGNORECASE):
+        path = match.group(1) or match.group(2)
+        names.add(os.path.basename(path.replace("\\", "/")).lower())
+    return names
+
+
+_STARTUP_CACHE: tuple[float, set[str]] | None = None
+
+
+def _startup_images() -> set[str]:
+    """أسماء تطبيقات بدء التشغيل (Run + مجلد Startup) — محمية دائماً
+    كي لا تُطفأ بالغلط عند «إغلاق كل التطبيقات» أو الإغلاق المحدد."""
+    global _STARTUP_CACHE
+    now = time.time()
+    if _STARTUP_CACHE is not None and now - _STARTUP_CACHE[0] < 60:
+        return _STARTUP_CACHE[1]
+    names: set[str] = set()
+    if IS_WINDOWS:
+        try:
+            import winreg
+            roots = [
+                (winreg.HKEY_CURRENT_USER,
+                 r"Software\Microsoft\Windows\CurrentVersion\Run"),
+                (winreg.HKEY_CURRENT_USER,
+                 r"Software\Microsoft\Windows\CurrentVersion\RunOnce"),
+                (winreg.HKEY_LOCAL_MACHINE,
+                 r"Software\Microsoft\Windows\CurrentVersion\Run"),
+                (winreg.HKEY_LOCAL_MACHINE,
+                 r"Software\Microsoft\Windows\CurrentVersion\RunOnce"),
+                (winreg.HKEY_LOCAL_MACHINE,
+                 r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run"),
+            ]
+            for hive, path in roots:
+                try:
+                    with winreg.OpenKey(hive, path) as key:
+                        for i in range(64):
+                            try:
+                                _n, value, _t = winreg.EnumValue(key, i)
+                            except OSError:
+                                break
+                            names |= _exe_names_from_command(str(value))
+                except OSError:
+                    continue
+        except Exception:
+            pass
+        # مجلدات بدء التشغيل (اختصارات) — نستخرج هدف الاختصار أيضاً
+        for folder in (
+            os.path.join(os.environ.get("APPDATA", ""),
+                         r"Microsoft\Windows\Start Menu\Programs\Startup"),
+            os.path.join(os.environ.get("PROGRAMDATA", ""),
+                         r"Microsoft\Windows\Start Menu\Programs\Startup"),
+        ):
+            try:
+                entries = os.listdir(folder)
+            except OSError:
+                continue
+            for fn in entries:
+                low = fn.lower()
+                if low.endswith(".exe"):
+                    names.add(low)
+                elif low.endswith(".lnk"):
+                    names.add(low)
+                    try:
+                        with open(os.path.join(folder, fn), "rb") as fh:
+                            raw = fh.read()
+                        for offset in (0, 1):
+                            text = raw[offset:].decode("utf-16-le",
+                                                       errors="ignore")
+                            for m in re.finditer(
+                                    r"[A-Za-z]:\\[^\"\x00]*?\.exe", text,
+                                    re.IGNORECASE):
+                                names.add(os.path.basename(
+                                    m.group(0)).lower())
+                    except OSError:
+                        pass
+    _STARTUP_CACHE = (now, names)
+    return names
+
+
+def protected_images() -> set[str]:
+    """كل ما لا يُغلق: صور ويندوز الأساسية + تطبيقات بدء التشغيل."""
+    return PROTECTED_IMAGES | _startup_images()
 
 STYLESHEET = """
 /* ── سمة داكنة عصرية بألوان زاهية ── */
@@ -377,7 +470,7 @@ def list_processes() -> list[dict]:
 def _is_protected(name: str) -> bool:
     name = (name or "").strip().lower()
     own = os.path.basename(sys.argv[0]).lower()
-    return name in PROTECTED_IMAGES or name == own
+    return name in protected_images() or name == own
 
 
 def kill_process(params: dict) -> dict:
@@ -396,7 +489,8 @@ def kill_process(params: dict) -> dict:
     if found is None:
         raise CommandError("التطبيق غير موجود — حدّث القائمة")
     if _is_protected(found["name"]):
-        raise CommandError(f"هذه العملية محمية: {found['name']}")
+        raise CommandError(
+            f"محمية (نظام ويندوز أو من بدء التشغيل): {found['name']}")
     code, out, err = _run(["taskkill", "/PID", str(pid), "/F"])
     if code != 0:
         raise CommandError(f"تعذر الإغلاق: {(err or out).strip()}")
@@ -862,7 +956,11 @@ class ControllerWindow(BaseWindow):
         self.refresh_btn.setObjectName("btnRefresh")
         self.refresh_btn.clicked.connect(self._refresh)
         tools.addWidget(self.refresh_btn)
-        tools.addStretch(1)
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("🔍 ابحث عن اسم تطبيق…")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(self._filter_table)
+        tools.addWidget(self.search_edit, stretch=1)
         apps.addLayout(tools)
 
         self.table = QTableWidget(0, 3)
@@ -1191,6 +1289,15 @@ class ControllerWindow(BaseWindow):
             self.table.setItem(row, 2,
                                QTableWidgetItem(str(proc.get("mem") or "")))
         self.table.setSortingEnabled(True)
+        self._filter_table(self.search_edit.text())
+
+    def _filter_table(self, text: str) -> None:
+        """إخفاء كل صف لا يطابق نص البحث في اسم التطبيق."""
+        needle = (text or "").strip().lower()
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            name = (item.text() if item else "").lower()
+            self.table.setRowHidden(row, bool(needle) and needle not in name)
 
     def _kill(self) -> None:
         items = self.table.selectedItems()
