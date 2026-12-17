@@ -230,12 +230,24 @@ def test_gui() -> None:
     check("إيقاف ناقل الوكيل عند الإغلاق", not agent.bus.connected)
 
 
+def test_updater() -> None:
+    print("\n[4] منطق التحديث التلقائي")
+    import updater
+    check("إصدار أحدث يُكتشف", updater.is_newer("v1.2.0", "1.1.0"))
+    check("نفس الإصدار ليس جديداً", not updater.is_newer("v1.1.0", "1.1.0"))
+    check("إصدار أقدم ليس جديداً", not updater.is_newer("v1.0.0", "1.1.0"))
+    check("إصدار بنهايات قصيرة", updater.is_newer("1.1.1", "1.1"))
+    check("صيغة قراءة النسخة", updater.parse_version("v2.3.4") == (2, 3, 4))
+    check("لا تحديث في وضع التطوير", not updater.check_and_apply())
+
+
 def main() -> int:
     print("PC-CONTROLR — اختبار شامل")
     print(f"النظام: {platform.platform()}")
     test_crypto()
     test_pair_and_commands()
     test_gui()
+    test_updater()
     print(f"\nالنتيجة: {PASS} ناجح، {FAIL} فاشل")
     return 1 if FAIL else 0
 
