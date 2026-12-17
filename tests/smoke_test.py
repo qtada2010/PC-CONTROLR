@@ -336,9 +336,14 @@ def test_update_ui() -> None:
     check("زر التحديث موجود في الطرفين",
           getattr(cw, "upd_btn", None) is not None
           and getattr(aw, "upd_btn", None) is not None)
-    check("قائمة ☰ موجودة في الطرفين",
-          getattr(cw, "menu_btn", None) is not None
-          and getattr(aw, "menu_btn", None) is not None)
+    check("الشريط الجانبي (Nexus) موجود في الطرفين",
+          getattr(cw, "nav_home", None) is not None
+          and getattr(cw, "nav_control", None) is not None
+          and getattr(aw, "nav_main", None) is not None)
+    check("مؤشر التحديث الدائري جاهز (بلا نوافذ)",
+          callable(getattr(app_mod, "SpinnerWidget", None))
+          and callable(getattr(cw, "_show_update_overlay", None))
+          and "Nexus" in app_mod.STYLESHEET)
     check("دالة الفحص اليدوي جاهزة",
           callable(getattr(cw, "_check_updates_interactive", None))
           and callable(getattr(aw, "_check_updates_interactive", None)))
@@ -358,8 +363,8 @@ def test_update_ui() -> None:
     check("الانتقال لقسم القواعد", cw.stack.currentIndex() == 2)
     cw._goto_home()
     check("العودة للرئيسية", cw.stack.currentIndex() == 0)
-    check("التصميم الجديد (Aurora) والشعار",
-          "Aurora" in app_mod.STYLESHEET
+    check("التصميم الجديد (Nexus) والشعار",
+          "Nexus" in app_mod.STYLESHEET
           and callable(getattr(app_mod, "logo_pixmap", None))
           and app_mod.logo_pixmap(32) is not None)
     cw.delay_spin.setValue(7)
