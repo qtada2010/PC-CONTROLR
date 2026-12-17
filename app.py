@@ -28,6 +28,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
@@ -281,14 +282,50 @@ def app_dir() -> str:
     return os.path.dirname(os.path.abspath(__file__))
 
 
+_SETTINGS_PATH: str | None = None
+
+
+def settings_path() -> str:
+    """ملف الإعدادات: بجانب البرنامج إن كان قابلاً للكتابة،
+    وإلا في مجلد بيانات المستخدم — كي لا تضيع الارتباطات أبداً."""
+    global _SETTINGS_PATH
+    if _SETTINGS_PATH:
+        return _SETTINGS_PATH
+    primary = os.path.join(app_dir(), SETTINGS_NAME)
+    try:
+        probe = primary + ".probe"
+        with open(probe, "w", encoding="utf-8"):
+            pass
+        os.remove(probe)
+        _SETTINGS_PATH = primary
+    except OSError:
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        folder = os.path.join(base, "PC-CONTROLR")
+        try:
+            os.makedirs(folder, exist_ok=True)
+            _SETTINGS_PATH = os.path.join(folder, SETTINGS_NAME)
+        except OSError:
+            _SETTINGS_PATH = primary
+    return _SETTINGS_PATH
+
+
 def load_settings() -> dict:
     global SETTINGS
-    try:
-        with open(os.path.join(app_dir(), SETTINGS_NAME), "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-        SETTINGS = data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        SETTINGS = {}
+    SETTINGS = {}
+    for candidate in (settings_path(),
+                      os.path.join(app_dir(), SETTINGS_NAME),
+                      os.path.join(os.environ.get("LOCALAPPDATA")
+                                   or os.path.expanduser("~"),
+                                   "PC-CONTROLR", SETTINGS_NAME)):
+        try:
+            with open(candidate, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and data:
+                SETTINGS = data
+                _mark_settings_path(candidate)
+                break
+        except (OSError, ValueError):
+            continue
     # إزالة أجهزة الإصدار القديم (لم تعد صالحة)
     devices = SETTINGS.get("devices")
     if isinstance(devices, list):
@@ -299,9 +336,14 @@ def load_settings() -> dict:
     return SETTINGS
 
 
+def _mark_settings_path(candidate: str) -> None:
+    global _SETTINGS_PATH
+    _SETTINGS_PATH = candidate
+
+
 def save_settings() -> None:
     try:
-        with open(os.path.join(app_dir(), SETTINGS_NAME), "w", encoding="utf-8") as fh:
+        with open(settings_path(), "w", encoding="utf-8") as fh:
             json.dump(SETTINGS, fh, ensure_ascii=False, indent=2)
     except OSError:
         pass
@@ -551,17 +593,14 @@ class BaseWindow(QWidget):
         self._tray = create_tray(self, self.restore_from_tray, self.quit_from_tray)
         self._start_updater()
 
-    # ── التحديث التلقائي ─────────────────────────────────────────
-    def _updater_status(self, message: str) -> None:
-        """تُعيد النافذة الفرعية تنفيذها لعرض رسالة التحديث."""
-
+    # ── التحديث التلقائي (صامت تماماً) ───────────────────────────
     def _start_updater(self) -> None:
         if not getattr(sys, "frozen", False):
             return                      # وضع التطوير: لا تحديث
 
         def run() -> None:
             from updater import updater_loop
-            updater_loop(self._updater_status, first_delay=2.0)
+            updater_loop(first_delay=2.0)
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -751,9 +790,6 @@ class AgentWindow(BaseWindow):
         quit_btn.clicked.connect(self.quit_from_tray)
         bottom.addWidget(quit_btn)
         root.addLayout(bottom)
-
-    def _updater_status(self, message: str) -> None:
-        self._enqueue(message)
 
     # ── خدمة الاتصال ───────────────────────────────────────────────
     def _start_relay(self) -> None:
@@ -1013,9 +1049,6 @@ class ControllerWindow(BaseWindow):
         ]
         for widget in self._control_widgets:
             widget.setEnabled(False)
-
-    def _updater_status(self, message: str) -> None:
-        self._status(message)
 
     # ── مساعدات عامة ───────────────────────────────────────────────
     def _status(self, message: str) -> None:
@@ -1363,7 +1396,31 @@ class ControllerWindow(BaseWindow):
 # ═══════════════════════════════════════════════════════════════════════
 #  نقطة الدخول
 # ═══════════════════════════════════════════════════════════════════════
+def _install_error_hook() -> None:
+    """أي خطأ يُسجَّل في ملف صامت — بدون أي نافذة أو إنذار أبداً."""
+    log_path = os.path.join(os.path.dirname(settings_path()),
+                            "PC-CONTROLR-error.log")
+
+    def _write(msg: str) -> None:
+        try:
+            if os.path.exists(log_path) and os.path.getsize(log_path) > 200_000:
+                os.remove(log_path)
+            with open(log_path, "a", encoding="utf-8") as fh:
+                fh.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} =====\n"
+                         f"{msg}")
+        except OSError:
+            pass
+
+    def _hook(exc_type, exc, tb) -> None:
+        _write("".join(traceback.format_exception(exc_type, exc, tb)))
+
+    sys.excepthook = _hook
+    threading.excepthook = lambda args: _write("".join(traceback.format_exception(
+        args.exc_type, args.exc_value, args.exc_traceback)))
+
+
 def main() -> int:
+    _install_error_hook()               # قبل أي شيء: صمت تام عند أي خطأ
     app = QApplication(sys.argv)
     app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
     app.setFont(QFont("Segoe UI", 11))
@@ -1391,7 +1448,16 @@ def main() -> int:
             SETTINGS["role"] = role
             save_settings()
 
-    show_window(SETTINGS.get("role"))
+    try:
+        show_window(SETTINGS.get("role"))
+    except Exception:
+        sys.excepthook(*sys.exc_info())  # سجّل بصمت
+        try:
+            show_window(None)            # خطة بديلة: شاشة اختيار الدور
+        except Exception:
+            sys.excepthook(*sys.exc_info())
+    if holder["win"] is None:
+        return 0                        # إغلاق صامت — لا نافذة خطأ
     return app.exec()
 
 
