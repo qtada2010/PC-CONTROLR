@@ -45,8 +45,8 @@ INSTANCE_MUTEX = "Local\\PC-CONTROLR-Instance"
 
 def _watchdog_main() -> int:
     """حارس صامت: إن مات التطبيق يُعيد تشغيله خلال3 ثوانٍ."""
-    if os.name != "nt":
-        return 0
+    if not getattr(sys, "frozen", False) or os.name != "nt":
+        return 0                        # غير مبني أو غير ويندوز: لا حارس
     try:
         import ctypes
         k32 = ctypes.windll.kernel32
