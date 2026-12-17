@@ -30,7 +30,7 @@ Name: "autostart"; Description: "Start &automatically when Windows starts"; \
     GroupDescription: "Startup:"
 
 [Files]
-Source: "dist\PC-CONTROLR.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\PC-CONTROLR\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
 Name: "{autodesktop}\PC-CONTROLR"; Filename: "{app}\PC-CONTROLR.exe"; \

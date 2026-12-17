@@ -50,30 +50,57 @@ jobs:
           PYDIR=$(python -c "import sys; print(sys.base_prefix)")
           BINARGS=()
           for dll in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
+            found=""
             for p in "$PYDIR/$dll" "$WINDIR/System32/$dll"; do
-              if [ -f "$p" ]; then
-                BINARGS+=(--add-binary "$p;.")
-                break
-              fi
+              if [ -f "$p" ]; then found="$p"; break; fi
             done
+            if [ -z "$found" ]; then
+              echo "FATAL: $dll غير موجود — البناء بدونه سيفشل على الجهاز الآخر"
+              exit 1
+            fi
+            BINARGS+=(--add-binary "$found;.")
           done
           echo "VC DLLs: ${BINARGS[*]}"
-          pyinstaller --noconfirm --clean --onefile --noconsole \
+          COMMON=(--noconfirm --noconsole \
             --icon assets/icon.ico \
             --version-file version_info.txt \
             --add-data "assets/icon.png;assets" \
             "${BINARGS[@]}" \
-            --name PC-CONTROLR app.py 2>&1 | tee build-output.txt
+            --name PC-CONTROLR)
+          #1) نسخة محمولة (ملف واحد) — للتنزيل المباشر
+          pyinstaller --clean --onefile "${COMMON[@]}" app.py \
+            2>&1 | tee build-output.txt
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
             {
-              echo "### فشل بناء EXE (exit=$status)"
+              echo "### فشل بناء EXE المحمول (exit=$status)"
               echo '```'
               tail -n 60 build-output.txt
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          #2) نسخة مجلّد (بدون استخراج لمؤقت) — للمُثبّت: تمنع خطأ
+          #    "Failed to load Python DLL" نهائياً
+          pyinstaller --clean --onedir "${COMMON[@]}" app.py \
+            2>&1 | tee build-dir-output.txt
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            {
+              echo "### فشل بناء نسخة المجلّد (exit=$status)"
+              echo '```'
+              tail -n 60 build-dir-output.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ ! -f dist/PC-CONTROLR.exe ] || \
+             [ ! -f dist/PC-CONTROLR/PC-CONTROLR.exe ]; then
+            echo "FATAL: مخرجات البناء ناقصة"
+            ls -la dist/ || true
+            exit 1
+          fi
+          echo "✅ المحمول + المجلّد جاهزان"
 
       - name: Build Installer
         shell: bash

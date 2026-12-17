@@ -329,6 +329,60 @@ def test_rules() -> None:
           and name not in (rules.get("limits") or {}))
 
 
+def test_update_ui() -> None:
+    print("\n[8] تحديثات يدوية + قائمة التنظيم ☰")
+    cw = app_mod.ControllerWindow(lambda: None)
+    aw = app_mod.AgentWindow(lambda: None)
+    check("زر التحديث موجود في الطرفين",
+          getattr(cw, "upd_btn", None) is not None
+          and getattr(aw, "upd_btn", None) is not None)
+    check("قائمة ☰ موجودة في الطرفين",
+          getattr(cw, "menu_btn", None) is not None
+          and getattr(aw, "menu_btn", None) is not None)
+    check("دالة الفحص اليدوي جاهزة",
+          callable(getattr(cw, "_check_updates_interactive", None))
+          and callable(getattr(aw, "_check_updates_interactive", None)))
+    cw.close(); aw.close()
+
+    import updater as upd
+    # اختيار الملف حسب وضع التثبيت
+    orig_mode = upd.is_installed_mode
+    upd.is_installed_mode = lambda: True
+    check("المثبّت يختار ملف المُثبّت",
+          upd.pick_asset() == "PC-CONTROLR-Setup.exe")
+    upd.is_installed_mode = lambda: False
+    check("المحمول يختار ملف EXE",
+          upd.pick_asset() == "PC-CONTROLR.exe")
+    # منطق الفحص بمزوّد وهمي (بلا شبكة)
+    fake = {"tag_name": "v99.0.0", "assets": [
+        {"name": "PC-CONTROLR.exe",
+         "browser_download_url": "https://x/exe", "size": 55_000_000},
+        {"name": "PC-CONTROLR-Setup.exe",
+         "browser_download_url": "https://x/setup", "size": 57_000_000}]}
+    orig_fetch = upd.fetch_latest
+    upd.fetch_latest = lambda: fake
+    upd.is_installed_mode = lambda: True
+    info = upd.check_update()
+    check("الفحص يعيد معلومات التحديث بالمُثبّت",
+          bool(info) and info.get("asset") == "PC-CONTROLR-Setup.exe"
+          and info.get("tag") == "v99.0.0", str(info))
+    upd.is_installed_mode = lambda: False
+    info = upd.check_update()
+    check("الفحص يختار EXE في الوضع المحمول",
+          bool(info) and info.get("asset") == "PC-CONTROLR.exe")
+    upd.fetch_latest = lambda: {"tag_name": upd.APP_VERSION,
+                                "assets": fake["assets"]}
+    check("لا تحديث عند تطابق الإصدار", upd.check_update() is None)
+    upd.fetch_latest = lambda: {"tag_name": "v99.0.0", "assets": [
+        {"name": "README.md", "browser_download_url": "https://x",
+         "size": 100}]}
+    check("تجاهل إصدار بلا أصل صالح", upd.check_update() is None)
+    upd.fetch_latest = orig_fetch
+    upd.is_installed_mode = orig_mode
+    # استيراد تطوري بدون تحديث (وضع التطوير)
+    check("لا تحديث في وضع التطوير", upd.check_and_apply() is False)
+
+
 def main() -> int:
     print("PC-CONTROLR — اختبار شامل")
     print(f"النظام: {platform.platform()}")
@@ -339,6 +393,7 @@ def main() -> int:
     test_protection()
     test_exit_protection()
     test_rules()
+    test_update_ui()
     print(f"\nالنتيجة: {PASS} ناجح، {FAIL} فاشل")
     return 1 if FAIL else 0
 
