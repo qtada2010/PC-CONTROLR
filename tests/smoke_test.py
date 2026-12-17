@@ -358,9 +358,15 @@ def test_update_ui() -> None:
           cw.devices_list.count() == cw.device_combo.count(),
           f"{cw.devices_list.count()} vs {cw.device_combo.count()}")
     cw._goto_control()
-    check("الانتقال لقسم التحكم", cw.stack.currentIndex() == 1)
+    check("الانتقال لصفحة التحكم", cw.stack.currentIndex() == 1)
+    cw._goto_close()
+    check("صفحة إغلاق التطبيقات منفصلة", cw.stack.currentIndex() == 2)
     cw._goto_rules()
-    check("الانتقال لقسم القواعد", cw.stack.currentIndex() == 2)
+    check("صفحة القواعد هي السادسة", cw.stack.currentIndex() == 5)
+    check("6 صفحات + خلفية متحركة + دوائر",
+          cw.stack.count() == 6
+          and callable(getattr(app_mod, "AnimatedBackground", None))
+          and cw.lock_btn is not None)
     cw._goto_home()
     check("العودة للرئيسية", cw.stack.currentIndex() == 0)
     check("التصميم الجديد (Nexus) والشعار",
