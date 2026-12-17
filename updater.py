@@ -18,9 +18,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 REPO = "qtada2010/PC-CONTROLR"
 ASSET = "PC-CONTROLR.exe"
 LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -99,15 +100,26 @@ def _apply_and_exit(new_path: str) -> None:
     os._exit(0)
 
 
-def check_and_apply(status=None) -> bool:
-    """يعيد True إذا نُفّذ تحديث (والتطبيق انتهى بعده)."""
+def check_and_apply(status=None, announce: bool = False) -> bool:
+    """يعيد True إذا نُفّذ تحديث (والتطبيق انتهى بعده).
+
+    announce=True يعرض رسالة عند الفحص الأول: «آخر إصدار» أو خطأ واضح.
+    """
     if not getattr(sys, "frozen", False) or os.name != "nt":
         return False                    # تطوير أو غير ويندوز: لا تحديث
-    info = fetch_latest()
+    try:
+        info = fetch_latest()
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404 and status:
+            status("⚠ التحديث التلقائي معطّل: اجعل المستودع عاماً (Public)")
+            return False
+        raise
     if not info:
         return False
     tag = str(info.get("tag_name") or "")
     if not tag or not is_newer(tag, APP_VERSION):
+        if announce and status:
+            status(f"✔ البرنامج محدّث — أنت على آخر إصدار ({APP_VERSION})")
         return False                    # نحن الأحدث
     url = None
     for asset in info.get("assets") or []:
@@ -137,11 +149,17 @@ def check_and_apply(status=None) -> bool:
     return True
 
 
-def updater_loop(status=None) -> None:
-    """فحص أول بعد12 ثانية (من المستدعي) ثم كل6 ساعات — للأبد."""
+def updater_loop(status=None, first_delay: float = 2.0) -> None:
+    """فحص فوري عند فتح البرنامج (بعد ثانيتين لاستقرار الواجهة)
+    ثم كل30 دقيقة ما دام يعمل — للأبد."""
+    if first_delay > 0:
+        time.sleep(first_delay)
+    first = True
     while True:
         try:
-            check_and_apply(status=status)
+            check_and_apply(status=status, announce=first)
         except Exception:
-            pass                        # أي خطأ شبكة: نتجهأ ونعيد المحاولة
-        time.sleep(6 * 3600)
+            if first and status:
+                status("⚠ تعذر فحص التحديثات — تحقق من اتصال الإنترنت")
+        first = False
+        time.sleep(30 * 60)

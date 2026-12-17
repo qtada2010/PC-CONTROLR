@@ -466,9 +466,8 @@ class BaseWindow(QWidget):
             return                      # وضع التطوير: لا تحديث
 
         def run() -> None:
-            time.sleep(12)              # نعطي الواجهة وقتاً للاستقرار
             from updater import updater_loop
-            updater_loop(self._updater_status)
+            updater_loop(self._updater_status, first_delay=2.0)
 
         threading.Thread(target=run, daemon=True).start()
 
