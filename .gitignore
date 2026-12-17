@@ -9,6 +9,5 @@ build/
 dist/
 *.spec
 
-# إعدادات محلية (لا تُرفع — تحتوي كلمة المرور)
-agent_settings.json
-controller_settings.json
+# إعدادات محلية (تحتوي رمز الاتصال)
+PC-CONTROLR-settings.json
