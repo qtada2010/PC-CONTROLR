@@ -1,0 +1,5 @@
+# واجهة المستخدم
+PySide6>=6.6
+
+# أداة بناء ملفات EXE (تثبَّت عبر build_exe.bat)
+# pyinstaller>=6.0

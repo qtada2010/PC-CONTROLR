@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# PyInstaller
+build/
+dist/
+*.spec
+
+# إعدادات محلية (لا تُرفع — تحتوي كلمة المرور)
+agent_settings.json
+controller_settings.json
