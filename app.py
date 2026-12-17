@@ -108,8 +108,8 @@ if "--watchdog" in sys.argv:
 if "--uninstall" in sys.argv:
     sys.exit(_uninstall_mode())
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
     QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
@@ -229,224 +229,211 @@ def protected_images() -> set[str]:
 
 STYLESHEET = """
 /* ══════════════════════════════════════════════════════════
-   Aurora Pro — سمة احترافية جديدة: بطاقات، تدرّجات، ظلال
+   Nexus — هوية جديدة كلياً: رمادي فحمي + زمردي، شريط جانبي،
+   بطاقات مسطّحة، بلاطات إجراء بإطار ملوّن، بلا تدرّجات قديمة
    ══════════════════════════════════════════════════════════ */
-QWidget { color: #e8edf9; font-size: 14px; }
-QWidget#mainWindow {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #111630, stop:0.45 #0c1120, stop:1 #0a0e1a);
-}
+QWidget { color: #dfe4ec; font-size: 14px; }
+QWidget#mainWindow { background: #101216; }
 
-/* ── العناوين: لافتات متدرّجة ── */
-QLabel#header {
-    font-size: 21px; font-weight: 800; color: #ffffff;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-        stop:0 #6366f1, stop:0.55 #3b82f6, stop:1 #22d3ee);
-    border-radius: 13px; padding: 13px 18px; margin: 4px 0 8px 0;
+/* ── الشريط الجانبي ── */
+QWidget#sidebar {
+    background: #0b0c0f;
+    border-right: 1px solid #23262d;
 }
-QLabel#divider {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-        stop:0 #6366f1, stop:0.5 #22d3ee, stop:1 #8b5cf6);
-    border-radius: 2px; min-height: 3px; max-height: 3px;
+QLabel#brandName { font-size: 15px; font-weight: 800; color: #ffffff; }
+QLabel#brandSub { font-size: 11px; color: #6b7280; }
+QLabel#sideSep { background: #23262d; min-height: 1px; max-height: 1px; }
+QLabel#sideFoot { color: #4b5563; font-size: 11px; }
+
+QPushButton#nav {
+    text-align: right; padding: 11px 14px; border-radius: 9px;
+    background: transparent; border: 1px solid transparent;
+    color: #9aa3b2; font-size: 14px; font-weight: 600;
 }
-QLabel#hint { color: #93a0bd; font-size: 13px; }
-QLabel#line { color: #93a0bd; font-size: 13px; }
+QPushButton#nav:hover { background: #17191f; color: #e8ebf2; }
+QPushButton#nav:checked {
+    background: #10241d; color: #34d399;
+    border: 1px solid #1c3b31; font-weight: 800;
+}
+QPushButton#sideMini {
+    text-align: right; padding: 8px 13px; border-radius: 8px;
+    background: transparent; border: 1px solid transparent;
+    color: #7d8596; font-size: 13px; font-weight: 600;
+}
+QPushButton#sideMini:hover { background: #17191f; color: #e8ebf2; }
+QPushButton#sideQuit {
+    text-align: right; padding: 8px 13px; border-radius: 8px;
+    background: transparent; border: 1px solid transparent;
+    color: #f87171; font-size: 13px; font-weight: 700;
+}
+QPushButton#sideQuit:hover { background: #221416; border-color: #3d1f24; }
+
+/* ── عناوين الصفحات ── */
+QLabel#pageTitle { font-size: 24px; font-weight: 800; color: #ffffff; }
+QLabel#accentBar {
+    background: #10b981; border-radius: 2px;
+    min-height: 4px; max-height: 4px; min-width: 56px; max-width: 56px;
+}
+QLabel#hint { color: #7d8596; font-size: 13px; }
+QLabel#line { color: #7d8596; font-size: 13px; }
 QLabel#status {
-    font-size: 15px; font-weight: 700; padding: 9px 14px;
-    background: #141b31; border: 1px solid #26304d; border-radius: 10px;
+    font-size: 14px; font-weight: 700; padding: 9px 14px;
+    background: #15171c; border: 1px solid #23262d; border-radius: 10px;
 }
 QLabel#code {
     font-size: 46px; font-weight: 800;
     font-family: Consolas, 'Courier New', monospace;
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #141b31, stop:1 #0d1326);
-    border: 2px dashed #f59e0b; border-radius: 16px;
-    padding: 18px; color: #fbbf24;
-    selection-background-color: #6366f1; selection-color: white;
+    background: #0a0b0d; border: 2px solid #10b981;
+    border-radius: 14px; padding: 18px; color: #34d399;
+    selection-background-color: #10b981; selection-color: #062018;
 }
 
-/* ── البطاقات (QGroupBox) ── */
+/* ── البطاقات المسطّحة ── */
 QGroupBox {
-    font-weight: 800; font-size: 15px; color: #c7d2fe;
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #171e33, stop:1 #121829);
-    border: 1px solid #26304d; border-radius: 15px;
-    margin-top: 18px; padding-top: 22px;
+    background: #15171c; border: 1px solid #23262d; border-radius: 12px;
+    margin-top: 16px; padding-top: 20px;
+    font-weight: 700; font-size: 13px; color: #8b93a3;
 }
 QGroupBox::title {
-    subcontrol-origin: margin; right: 16px; padding: 3px 12px;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-        stop:0 #22d3ee, stop:1 #38bdf8);
-    color: #062033; border-radius: 9px; font-weight: 800;
+    subcontrol-origin: margin; right: 14px; padding: 0 8px;
+    background: transparent; color: #8b93a3;
 }
 
-/* ── الأزرار: تدرّجات نابضة ── */
+/* ── الأزرار العامة (مسطّحة) ── */
 QPushButton {
-    padding: 10px 18px; border-radius: 11px; font-size: 14px;
-    font-weight: 700; color: #e8edf9;
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #252e4a, stop:1 #1c2439);
-    border: 1px solid #303b5c;
+    padding: 9px 16px; border-radius: 9px; font-weight: 600;
+    background: #1a1d24; color: #dfe4ec; border: 1px solid #2a2e39;
 }
-QPushButton:hover {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #2d3859, stop:1 #232c46);
-    border-color: #46538210;
-}
-QPushButton:pressed { background: #161d30; }
+QPushButton:hover { background: #20242c; border-color: #383e4b; }
+QPushButton:pressed { background: #14161a; }
 QPushButton:disabled {
-    background: #141a2b; color: #55617e; border: 1px solid #1e2740;
+    background: #14161a; color: #4b5563; border: 1px solid #1e2127;
 }
 QPushButton#big {
     font-size: 16px; font-weight: 800; padding: 18px;
     min-height: 60px; border: none;
 }
-QPushButton#btnLock {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #fbbf24, stop:1 #d97706);
-    color: #2a1d02; border: none;
+
+/* ── بلاطات الإجراءات: إطار ملوّن عند المرور (نمط جديد كلياً) ── */
+QPushButton#btnLock, QPushButton#btnApps,
+QPushButton#btnShutdown, QPushButton#btnRestart {
+    min-height: 66px; font-size: 15px; font-weight: 800;
+    background: #15171c; color: #e8ebf2;
+    border: 1.5px solid #2a2e39; border-radius: 14px;
 }
-QPushButton#btnLock:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #fcd34d, stop:1 #f59e0b); }
-QPushButton#btnApps {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #a78bfa, stop:1 #7c3aed);
-    color: white; border: none;
+QPushButton#btnLock:hover {
+    border-color: #f59e0b; background: #1b1810; color: #fbbf24;
 }
-QPushButton#btnApps:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #c4b5fd, stop:1 #8b5cf6); }
-QPushButton#btnShutdown {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #fb7185, stop:1 #dc2626);
-    color: white; border: none;
+QPushButton#btnApps:hover {
+    border-color: #a78bfa; background: #171425; color: #c4b5fd;
 }
-QPushButton#btnShutdown:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #fda4af, stop:1 #ef4444); }
-QPushButton#btnRestart {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #2dd4bf, stop:1 #0d9488);
-    color: #042f2e; border: none;
+QPushButton#btnShutdown:hover {
+    border-color: #f87171; background: #1e1416; color: #fca5a5;
 }
-QPushButton#btnRestart:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #5eead4, stop:1 #14b8a6); }
+QPushButton#btnRestart:hover {
+    border-color: #2dd4bf; background: #101c1a; color: #5eead4;
+}
+QPushButton#btnLock:disabled, QPushButton#btnApps:disabled,
+QPushButton#btnShutdown:disabled, QPushButton#btnRestart:disabled {
+    background: #14161a; color: #4b5563; border: 1px solid #1e2127;
+}
+
 QPushButton#btnRefresh, QPushButton#primary {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-        stop:0 #6366f1, stop:1 #3b82f6);
-    color: white; border: none;
+    background: #10b981; color: #062018; border: none; font-weight: 800;
 }
-QPushButton#btnRefresh:hover, QPushButton#primary:hover {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-        stop:0 #818cf8, stop:1 #60a5fa);
+QPushButton#btnRefresh:hover, QPushButton#primary:hover { background: #34d399; }
+QPushButton#btnRefresh:pressed, QPushButton#primary:pressed { background: #059669; }
+QPushButton#btnRefresh:disabled, QPushButton#primary:disabled {
+    background: #14251f; color: #3f5c52; border: none;
 }
-QPushButton#btnRefresh:pressed, QPushButton#primary:pressed { background: #4338ca; }
 QPushButton#btnKill {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #fb7185, stop:1 #e11d48);
-    color: white; border: none;
+    background: #e11d48; color: white; border: none; font-weight: 800;
 }
-QPushButton#btnKill:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #fda4af, stop:1 #f43f5e); }
+QPushButton#btnKill:hover { background: #f43f5e; }
+QPushButton#btnKill:pressed { background: #be123c; }
+QPushButton#btnKill:disabled { background: #2a151c; color: #6b3a45; border: none; }
 QPushButton#btnCancel {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #334155, stop:1 #1e293b);
-    color: #cbd5e1; border: 1px solid #475569;
+    background: #242830; color: #cbd5e1; border: 1px solid #323845;
 }
-QPushButton#btnCancel:hover { background: #3b4a63; }
+QPushButton#btnCancel:hover { background: #2c313b; }
+QPushButton#btnCancel:disabled { background: #14161a; color: #4b5563; border: none; }
 QPushButton#btnGhost { background: transparent; border: 1px solid transparent; }
-QPushButton#btnGhost:hover { background: #1c2439; border-color: #303b5c; }
+QPushButton#btnGhost:hover { background: #17191f; border-color: #2a2e39; }
 QPushButton#danger {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #3f1d24, stop:1 #2e1218);
-    color: #fca5a5; border: 1px solid #7f2d3a; font-weight: 800;
+    background: #1d1215; color: #fca5a5;
+    border: 1px solid #4c2229; font-weight: 800;
 }
-QPushButton#danger:hover { background: #52222c; border-color: #a03448; }
+QPushButton#danger:hover { background: #2a171b; border-color: #7f2d3a; }
 
 QPushButton#roleAgent, QPushButton#roleCtrl {
     font-size: 17px; font-weight: 800; padding: 28px; min-height: 74px;
-    color: #f4f7ff; border-radius: 16px; border: 2px solid #303b5c;
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #1a2138, stop:1 #141b31);
+    color: #e8ebf2; border-radius: 14px;
+    background: #15171c; border: 2px solid #2a2e39;
 }
-QPushButton#roleAgent:hover {
-    border-color: #6366f1;
-    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #242c52, stop:1 #1a2138);
-}
-QPushButton#roleCtrl:hover {
-    border-color: #22d3ee;
-    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #17304a, stop:1 #142233);
-}
-
-QPushButton#btnLock:disabled, QPushButton#btnApps:disabled,
-QPushButton#btnShutdown:disabled, QPushButton#btnRestart:disabled,
-QPushButton#btnKill:disabled, QPushButton#btnRefresh:disabled,
-QPushButton#primary:disabled, QPushButton#danger:disabled {
-    background: #161d30; color: #55617e; border: 1px solid #1e2740;
-}
+QPushButton#roleAgent:hover { border-color: #10b981; background: #10241d; }
+QPushButton#roleCtrl:hover { border-color: #38bdf8; background: #101c26; }
 
 /* ── الحقول ── */
 QLineEdit, QSpinBox, QComboBox {
-    padding: 9px 12px; border: 1.5px solid #2a3452; border-radius: 11px;
-    background: #0d1326; color: #f1f5f9; min-height: 22px;
-    selection-background-color: #6366f1; selection-color: white;
+    padding: 9px 12px; border: 1.5px solid #2a2e39; border-radius: 10px;
+    background: #0a0b0d; color: #e8ebf2; min-height: 22px;
+    selection-background-color: #10b981; selection-color: #062018;
 }
-QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border-color: #6366f1; }
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border-color: #10b981; }
 QComboBox::drop-down { border: none; width: 26px; }
 QComboBox QAbstractItemView {
-    background: #171e33; color: #e8edf9; border: 1px solid #303b5c;
-    selection-background-color: #4f46e5; selection-color: white;
+    background: #15171c; color: #dfe4ec; border: 1px solid #2a2e39;
+    selection-background-color: #10b981; selection-color: #062018;
     outline: none; border-radius: 8px;
 }
 QSpinBox::up-button, QSpinBox::down-button {
-    width: 18px; background: #252e4a; border: none; border-radius: 5px;
+    width: 18px; background: #1a1d24; border: none; border-radius: 5px;
 }
 
-/* ── الجداول ── */
+/* ── الجدول ── */
 QTableWidget {
-    border: 1px solid #26304d; border-radius: 13px;
-    gridline-color: #1e2740; background: #0d1326; color: #e8edf9;
-    alternate-background-color: #121931;
+    border: 1px solid #23262d; border-radius: 12px;
+    gridline-color: #1a1d24; background: #0a0b0d; color: #dfe4ec;
+    alternate-background-color: #12141a;
 }
 QTableWidget::item { padding: 6px 8px; }
-QTableWidget::item:selected { background: #4f46e5; color: white; }
+QTableWidget::item:selected { background: #0d9488; color: white; }
 QHeaderView::section {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #1c2439, stop:1 #161d30);
-    color: #a5b4fc; padding: 9px; border: none;
-    border-bottom: 2px solid #6366f1; font-weight: 800;
+    background: #15171c; color: #8b93a3; padding: 9px; border: none;
+    border-bottom: 2px solid #10b981; font-weight: 700;
+}
+
+/* ── مؤشر التحديث العائم ── */
+QWidget#updateOverlay {
+    background: #15171c; border: 1px solid #2a2e39; border-radius: 12px;
 }
 
 /* ── النوافذ والقوائم ── */
-QDialog, QMessageBox {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #171e33, stop:1 #121829);
-    color: #e8edf9;
-}
-QMessageBox QLabel { color: #e8edf9; background: transparent; }
+QDialog, QMessageBox { background: #15171c; color: #dfe4ec; }
+QMessageBox QLabel { color: #dfe4ec; background: transparent; }
 QToolTip {
-    background: #1c2439; color: #dbe3f7; border: 1px solid #3d4a73;
+    background: #1a1d24; color: #dfe4ec; border: 1px solid #323845;
     padding: 6px 10px; border-radius: 7px; font-size: 13px;
 }
 QMenu {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #171e33, stop:1 #121829);
-    color: #e8edf9; border: 1px solid #303b5c; padding: 6px;
-    border-radius: 10px;
+    background: #15171c; color: #dfe4ec; border: 1px solid #2a2e39;
+    padding: 6px; border-radius: 10px;
 }
 QMenu::item { padding: 8px 28px 8px 16px; border-radius: 7px; margin: 2px 5px; }
-QMenu::item:selected {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-        stop:0 #4f46e5, stop:1 #3b82f6);
-    color: white;
-}
-QMenu::separator { background: #26304d; height: 1px; margin: 5px 8px; }
+QMenu::item:selected { background: #10b981; color: #062018; font-weight: 700; }
+QMenu::separator { background: #23262d; height: 1px; margin: 5px 8px; }
 
 /* ── أشرطة التمرير ── */
-QScrollBar:vertical { background: #0a0e1a; width: 12px; border: none; }
+QScrollBar:vertical { background: #0a0b0d; width: 11px; border: none; }
 QScrollBar::handle:vertical {
-    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #4f46e5, stop:1 #3b82f6);
-    border-radius: 6px; min-height: 30px;
+    background: #2a2e39; border-radius: 5px; min-height: 30px;
 }
-QScrollBar::handle:vertical:hover { background: #818cf8; }
-QScrollBar:horizontal { background: #0a0e1a; height: 12px; border: none; }
+QScrollBar::handle:vertical:hover { background: #10b981; }
+QScrollBar:horizontal { background: #0a0b0d; height: 11px; border: none; }
 QScrollBar::handle:horizontal {
-    background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #4f46e5, stop:1 #3b82f6);
-    border-radius: 6px; min-width: 30px;
+    background: #2a2e39; border-radius: 5px; min-width: 30px;
 }
+QScrollBar::handle:horizontal:hover { background: #10b981; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 """
@@ -638,6 +625,39 @@ def card_glow(widget, color: str = "#6366f1", radius: int = 36,
         widget.setGraphicsEffect(eff)
     except Exception:
         pass
+
+
+class SpinnerWidget(QWidget):
+    """دائرة تحميل صغيرة دوّارة — بديل النوافذ المنبثقة عند التحديث."""
+
+    def __init__(self, size: int = 18, color: str = "#10b981",
+                 parent=None):
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self._color = color
+        self._angle = 0
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start()
+
+    def _tick(self) -> None:
+        self._angle = (self._angle + 10) % 360
+        self.update()
+
+    def paintEvent(self, _ev) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(2, 2, self.width() - 4, self.height() - 4)
+        bg = QPen(QColor("#2a2e39"))
+        bg.setWidthF(2.5)
+        p.setPen(bg)
+        p.drawEllipse(rect)
+        fg = QPen(QColor(self._color))
+        fg.setWidthF(2.5)
+        fg.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(fg)
+        p.drawArc(rect, -self._angle * 16, -110 * 16)
 
 
 def create_tray(owner: QWidget, on_open, on_quit):
@@ -1012,6 +1032,7 @@ class BaseWindow(QWidget):
         self._switch_role_cb = switch_role_cb
         self._force_close = False
         self._tray_note = False
+        self._upd_overlay = None
         self._tray = create_tray(self, self.restore_from_tray, self.quit_from_tray)
         self._start_updater()
         self._start_watchdog_guard()
@@ -1066,6 +1087,35 @@ class BaseWindow(QWidget):
             "التحديث التلقائي يعمل بصمت، وزر «🔄 تحديثات» يفحص "
             "ويدرك قبل التحديث.")
 
+    def _show_update_overlay(self) -> None:
+        """مؤشر دائري صغير عائم — بدل أي نافذة إشعار عند التحديث."""
+        if getattr(self, "_upd_overlay", None) is not None:
+            return
+        ov = QWidget(self)
+        ov.setObjectName("updateOverlay")
+        lay = QHBoxLayout(ov)
+        lay.setContentsMargins(16, 9, 16, 9)
+        lay.setSpacing(10)
+        lay.addWidget(SpinnerWidget(18, "#10b981", ov))
+        lbl = QLabel("سيتم إغلاق التطبيق وفتحه تلقائياً…")
+        lbl.setObjectName("hint")
+        lay.addWidget(lbl)
+        ov.adjustSize()
+        ov.move(max(8, (self.width() - ov.width()) // 2), 16)
+        try:
+            card_glow(ov, "#10b981", 30, 4)
+        except Exception:
+            pass
+        ov.show()
+        ov.raise_()
+        self._upd_overlay = ov
+
+    def _hide_update_overlay(self) -> None:
+        ov = getattr(self, "_upd_overlay", None)
+        if ov is not None:
+            ov.deleteLater()
+            self._upd_overlay = None
+
     def _check_updates_interactive(self) -> None:
         """فحص يدوي: يسألك قبل التحديث ثم يُغلق ويعيد فتح التطبيق وحده."""
         if not getattr(sys, "frozen", False):
@@ -1104,11 +1154,8 @@ class BaseWindow(QWidget):
                 pass
             self._ui_q.put(("updapply", False, None))
 
+        self._show_update_overlay()
         threading.Thread(target=worker, daemon=True).start()
-        QMessageBox.information(
-            self, "التحديثات",
-            "⏳ جاري تنزيل التحديث…\n"
-            "سيُغلق التطبيق ويعاد فتحه تلقائياً بعد اكتماله.")
 
     # ── كلمة مرور الخروج (حماية ضد السرقة) ──────────────────────
     def _prompt_new_password(self, verify_old: bool = False) -> bool:
@@ -1226,7 +1273,7 @@ class RoleWindow(QWidget):
 
         root = QVBoxLayout(self)
         title = QLabel("مرحباً 👋  ما نوع هذا الجهاز؟")
-        title.setObjectName("header")
+        title.setObjectName("pageTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         root.addWidget(title)
         root.addSpacing(8)
@@ -1293,37 +1340,100 @@ class AgentWindow(BaseWindow):
 
     # ── الواجهة ────────────────────────────────────────────────────
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        top = QHBoxLayout()
-        self.menu_btn = self._make_menu_btn([
-            ("🔗 رمز الربط", self._focus_code),
-            ("📋 نسخ الرمز", self._copy_code),
-            ("🔄 رمز جديد", self._regen_code),
-            "-",
-            ("🔗 طلب ربط جهاز", self.request_switch_role),
-            "-",
-            ("🔄 فحص التحديثات", self._check_updates_interactive),
-            ("🔑 كلمة مرور الخروج",
-             lambda: self._prompt_new_password(verify_old=True)),
-            ("ℹ️ عن التطبيق", self._about),
-            "-",
-            ("🚪 خروج", self.quit_from_tray),
-        ])
-        top.addWidget(self.menu_btn)
-        top.addStretch(1)
-        root.addLayout(top)
+        # ── الشريط الجانبي ──
+        side = QWidget()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(200)
+        sv = QVBoxLayout(side)
+        sv.setContentsMargins(14, 18, 14, 14)
+        sv.setSpacing(6)
+
+        brand = QHBoxLayout()
+        blogo = QLabel()
+        bp = logo_pixmap(34)
+        if bp is not None:
+            blogo.setPixmap(bp)
+        else:
+            blogo.setText("🖥️")
+            blogo.setStyleSheet("font-size: 24px; background: transparent;")
+        brand.addWidget(blogo)
+        btxt = QVBoxLayout()
+        btxt.setSpacing(0)
+        bname = QLabel("PC-CONTROLR")
+        bname.setObjectName("brandName")
+        btxt.addWidget(bname)
+        bsub = QLabel("جهاز يُتحكم به")
+        bsub.setObjectName("brandSub")
+        btxt.addWidget(bsub)
+        brand.addLayout(btxt)
+        brand.addStretch(1)
+        sv.addLayout(brand)
+        sv.addSpacing(16)
+
+        self.nav_main = QPushButton("🖥️  رمز الربط")
+        self.nav_main.setObjectName("nav")
+        self.nav_main.setCheckable(True)
+        self.nav_main.setChecked(True)
+        self.nav_main.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.nav_main.clicked.connect(lambda: self.nav_main.setChecked(True))
+        sv.addWidget(self.nav_main)
+        sv.addStretch(1)
+
+        sep = QLabel()
+        sep.setObjectName("sideSep")
+        sep.setFixedHeight(1)
+        sv.addWidget(sep)
+
+        def mini(text: str, slot, tip: str = "") -> QPushButton:
+            b = QPushButton(text)
+            b.setObjectName("sideMini")
+            if tip:
+                b.setToolTip(tip)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(slot)
+            sv.addWidget(b)
+            return b
+
+        self.upd_btn = mini(
+            "🔄  تحديثات", self._check_updates_interactive,
+            "فحص يدوي — يسألك قبل التحديث ثم يُغلق ويعيد فتح التطبيق")
+        mini("🔑  كلمة المرور",
+             lambda: self._prompt_new_password(verify_old=True))
+        mini("🔁  تغيير الدور", self.request_switch_role)
+        mini("ℹ️  عن التطبيق", self._about)
+        ver_lbl = QLabel(f"v{APP_VERSION}")
+        ver_lbl.setObjectName("sideFoot")
+        sv.addWidget(ver_lbl)
+        quit_btn = QPushButton("🚪  خروج")
+        quit_btn.setObjectName("sideQuit")
+        quit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        quit_btn.clicked.connect(self.quit_from_tray)
+        sv.addWidget(quit_btn)
+        root.addWidget(side)
+
+        # ── المحتوى: رمز الاتصال ──
+        main = QWidget()
+        mv = QVBoxLayout(main)
+        mv.setContentsMargins(26, 22, 26, 16)
+        mv.setSpacing(10)
 
         header = QLabel("🖥️  جهاز يُتحكم به")
-        header.setObjectName("header")
-        root.addWidget(header)
+        header.setObjectName("pageTitle")
+        mv.addWidget(header)
+        accent = QLabel()
+        accent.setObjectName("accentBar")
+        mv.addWidget(accent)
         hint = QLabel(
-            "اترك هذه النافذة مفتوحة. من جهاز التحكم اضغط «🔗 ربط برقم جديد» "
+            "اترك هذه النافذة مفتوحة. من لوحة التحكم اضغط «🔗 ربط تطبيق» "
             "وأدخل هذا الرمز — يعمل عبر الإنترنت تلقائياً بلا أي إعداد.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
-        root.addWidget(hint)
-        root.addSpacing(4)
+        mv.addWidget(hint)
+        mv.addSpacing(4)
 
         alogo = QLabel()
         alogo.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1333,25 +1443,20 @@ class AgentWindow(BaseWindow):
         else:
             alogo.setText("🖥️")
             alogo.setStyleSheet("font-size: 44px; background: transparent;")
-        root.addWidget(alogo)
-        adiv = QLabel()
-        adiv.setObjectName("divider")
-        adiv.setFixedHeight(3)
-        adiv.setMinimumWidth(220)
-        root.addWidget(adiv, 0, Qt.AlignmentFlag.AlignHCenter)
-        root.addSpacing(4)
+        mv.addWidget(alogo)
+        mv.addSpacing(4)
 
         code_title = QLabel("رمز الاتصال:")
         code_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(code_title)
+        mv.addWidget(code_title)
 
         self.code_lbl = QLabel(format_code(SETTINGS["code"]))
         self.code_lbl.setObjectName("code")
         self.code_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.code_lbl.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse)
-        card_glow(self.code_lbl, "#f59e0b", 48, 0)
-        root.addWidget(self.code_lbl)
+        card_glow(self.code_lbl, "#10b981", 48, 0)
+        mv.addWidget(self.code_lbl)
 
         copy_row = QHBoxLayout()
         copy_row.addStretch(1)
@@ -1365,47 +1470,19 @@ class AgentWindow(BaseWindow):
         new_code_btn.clicked.connect(self._regen_code)
         copy_row.addWidget(new_code_btn)
         copy_row.addStretch(1)
-        root.addLayout(copy_row)
-        root.addSpacing(6)
+        mv.addLayout(copy_row)
+        mv.addStretch(1)
 
         self.net_lbl = QLabel("🔁 جاري الاتصال بالإنترنت...")
         self.net_lbl.setObjectName("status")
         self.net_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(self.net_lbl)
+        mv.addWidget(self.net_lbl)
 
         self.action_lbl = QLabel("آخر إجراء: —")
         self.action_lbl.setObjectName("line")
         self.action_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(self.action_lbl)
-        root.addStretch(1)
-
-        bottom = QHBoxLayout()
-        switch_btn = QPushButton("تغيير الدور")
-        switch_btn.setObjectName("btnGhost")
-        switch_btn.clicked.connect(self.request_switch_role)
-        bottom.addWidget(switch_btn)
-        pass_btn = QPushButton("🔑 كلمة المرور")
-        pass_btn.setObjectName("btnGhost")
-        pass_btn.setToolTip("تعيين أو تغيير كلمة مرور الخروج (حماية ضد السرقة)")
-        pass_btn.clicked.connect(
-            lambda: self._prompt_new_password(verify_old=True))
-        bottom.addWidget(pass_btn)
-        self.upd_btn = QPushButton("🔄 تحديثات")
-        self.upd_btn.setObjectName("btnRefresh")
-        self.upd_btn.setToolTip(
-            "فحص يدوي للتحديثات — يسألك قبل التحديث ثم يُغلق ويعيد فتح التطبيق")
-        self.upd_btn.clicked.connect(self._check_updates_interactive)
-        bottom.addWidget(self.upd_btn)
-        bottom.addStretch(1)
-        ver_lbl = QLabel(f"v{APP_VERSION}")
-        ver_lbl.setObjectName("hint")
-        bottom.addWidget(ver_lbl)
-        quit_btn = QPushButton("🚪 خروج")
-        quit_btn.setObjectName("danger")
-        quit_btn.setStyleSheet("min-height: 32px; padding: 6px 18px;")
-        quit_btn.clicked.connect(self.quit_from_tray)
-        bottom.addWidget(quit_btn)
-        root.addLayout(bottom)
+        mv.addWidget(self.action_lbl)
+        root.addWidget(main, stretch=1)
 
     # ── خدمة الاتصال ───────────────────────────────────────────────
     def _start_relay(self) -> None:
@@ -1585,9 +1662,8 @@ class AgentWindow(BaseWindow):
                 except Exception:
                     pass
             elif kind == "updapply":
-                QMessageBox.warning(
-                    self, "التحديثات",
-                    "❌ فشل تنزيل التحديث — ستُعاد المحاولة تلقائياً لاحقاً.")
+                self._hide_update_overlay()
+                self._enqueue("❌ فشل التحديث — ستُعاد المحاولة تلقائياً لاحقاً")
 
     def _focus_code(self) -> None:
         self.code_lbl.setFocus()
@@ -1664,76 +1740,115 @@ class ControllerWindow(BaseWindow):
 
     # ── الواجهة ────────────────────────────────────────────────────
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        # ── الشريط العلوي: القائمة التنظيمية ☰ لاختيار القسم ──
-        top = QHBoxLayout()
-        self.menu_btn = self._make_menu_btn([
-            ("🏠 الرئيسية", self._goto_home),
-            ("💻 قسم التحكم", self._goto_control),
-            ("⚙️ القواعد والحدود", self._goto_rules),
-            "-",
-            ("🔄 فحص التحديثات", self._check_updates_interactive),
-            ("🔑 كلمة مرور الخروج",
-             lambda: self._prompt_new_password(verify_old=True)),
-            ("ℹ️ عن التطبيق", self._about),
-            "-",
-            ("🚪 خروج", self.quit_from_tray),
-        ])
-        top.addWidget(self.menu_btn)
-        top.addStretch(1)
-        root.addLayout(top)
+        # ── الشريط الجانبي: التنقّل الدائم بين الأقسام ──
+        side = QWidget()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(212)
+        sv = QVBoxLayout(side)
+        sv.setContentsMargins(14, 18, 14, 14)
+        sv.setSpacing(6)
 
-        # ── الأقسام: الرئيسية / التحكم / القواعد ──
+        brand = QHBoxLayout()
+        blogo = QLabel()
+        bp = logo_pixmap(34)
+        if bp is not None:
+            blogo.setPixmap(bp)
+        else:
+            blogo.setText("🖥️")
+            blogo.setStyleSheet("font-size: 24px; background: transparent;")
+        brand.addWidget(blogo)
+        btxt = QVBoxLayout()
+        btxt.setSpacing(0)
+        bname = QLabel("PC-CONTROLR")
+        bname.setObjectName("brandName")
+        btxt.addWidget(bname)
+        bsub = QLabel("لوحة التحكم")
+        bsub.setObjectName("brandSub")
+        btxt.addWidget(bsub)
+        brand.addLayout(btxt)
+        brand.addStretch(1)
+        sv.addLayout(brand)
+        sv.addSpacing(16)
+
+        def nav(text: str) -> QPushButton:
+            b = QPushButton(text)
+            b.setObjectName("nav")
+            b.setCheckable(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            sv.addWidget(b)
+            return b
+
+        self.nav_home = nav("🏠  الرئيسية")
+        self.nav_control = nav("💻  التحكم")
+        self.nav_rules = nav("⚙️  القواعد")
+        self.nav_home.clicked.connect(self._goto_home)
+        self.nav_control.clicked.connect(self._goto_control)
+        self.nav_rules.clicked.connect(self._goto_rules)
+        sv.addStretch(1)
+
+        sep = QLabel()
+        sep.setObjectName("sideSep")
+        sep.setFixedHeight(1)
+        sv.addWidget(sep)
+
+        def mini(text: str, slot, tip: str = "") -> QPushButton:
+            b = QPushButton(text)
+            b.setObjectName("sideMini")
+            if tip:
+                b.setToolTip(tip)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(slot)
+            sv.addWidget(b)
+            return b
+
+        self.upd_btn = mini(
+            "🔄  تحديثات", self._check_updates_interactive,
+            "فحص يدوي — يسألك قبل التحديث ثم يُغلق ويعيد فتح التطبيق")
+        mini("🔑  كلمة المرور",
+             lambda: self._prompt_new_password(verify_old=True))
+        mini("🔁  تغيير الدور", self.request_switch_role)
+        mini("ℹ️  عن التطبيق", self._about)
+        ver_lbl = QLabel(f"v{APP_VERSION}")
+        ver_lbl.setObjectName("sideFoot")
+        sv.addWidget(ver_lbl)
+        quit_btn = QPushButton("🚪  خروج")
+        quit_btn.setObjectName("sideQuit")
+        quit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        quit_btn.clicked.connect(self.quit_from_tray)
+        sv.addWidget(quit_btn)
+        root.addWidget(side)
+
+        # ── المنطقة الرئيسية: الأقسام + شريط الحالة ──
+        main = QWidget()
+        mv = QVBoxLayout(main)
+        mv.setContentsMargins(26, 22, 26, 16)
+        mv.setSpacing(10)
+
         self.stack = QStackedWidget()
-        root.addWidget(self.stack, stretch=1)
+        mv.addWidget(self.stack, stretch=1)
         self.stack.addWidget(self._build_home_page())
         self.stack.addWidget(self._build_control_page())
         self.stack.addWidget(self._build_rules_page())
 
-        # ── شريط الحالة (عام لكل الأقسام) ──
         self.net_lbl = QLabel("🔁 جاري الاتصال بالإنترنت...")
         self.net_lbl.setObjectName("hint")
-        root.addWidget(self.net_lbl)
+        mv.addWidget(self.net_lbl)
         self.status_lbl = QLabel("● لا يوجد جهاز مربوط")
         self.status_lbl.setObjectName("status")
         self.status_lbl.setStyleSheet("color:#94a3b8;")
-        root.addWidget(self.status_lbl)
+        mv.addWidget(self.status_lbl)
         self.line_lbl = QLabel(
             "اربط تطبيقاً بالرمز ال6 أرقام لبدء التحكم — يعمل عبر الإنترنت من أي مكان.")
         self.line_lbl.setObjectName("line")
         self.line_lbl.setWordWrap(True)
-        root.addWidget(self.line_lbl)
+        mv.addWidget(self.line_lbl)
+        root.addWidget(main, stretch=1)
 
-        # ── الشريط السفلي: أدوات عامة ──
-        bottom = QHBoxLayout()
-        switch_btn = QPushButton("تغيير الدور")
-        switch_btn.setObjectName("btnGhost")
-        switch_btn.clicked.connect(self.request_switch_role)
-        bottom.addWidget(switch_btn)
-        pass_btn = QPushButton("🔑 كلمة المرور")
-        pass_btn.setObjectName("btnGhost")
-        pass_btn.setToolTip("تعيين أو تغيير كلمة مرور الخروج (حماية ضد السرقة)")
-        pass_btn.clicked.connect(
-            lambda: self._prompt_new_password(verify_old=True))
-        bottom.addWidget(pass_btn)
-        self.upd_btn = QPushButton("🔄 تحديثات")
-        self.upd_btn.setObjectName("btnRefresh")
-        self.upd_btn.setToolTip(
-            "فحص يدوي للتحديثات — يسألك قبل التحديث ثم يُغلق ويعيد فتح التطبيق")
-        self.upd_btn.clicked.connect(self._check_updates_interactive)
-        bottom.addWidget(self.upd_btn)
-        bottom.addStretch(1)
-        ver_lbl = QLabel(f"v{APP_VERSION}")
-        ver_lbl.setObjectName("hint")
-        bottom.addWidget(ver_lbl)
-        quit_btn = QPushButton("🚪 خروج")
-        quit_btn.setObjectName("danger")
-        quit_btn.setStyleSheet("min-height: 30px; padding: 5px 16px;")
-        quit_btn.clicked.connect(self.quit_from_tray)
-        bottom.addWidget(quit_btn)
-        root.addLayout(bottom)
-
+        self._nav_buttons = [self.nav_home, self.nav_control, self.nav_rules]
         self._control_widgets = [
             self.lock_btn, self.clean_btn, self.shutdown_btn, self.restart_btn,
             self.cancel_btn, self.refresh_btn, self.kill_btn, self.delay_spin,
@@ -1741,7 +1856,7 @@ class ControllerWindow(BaseWindow):
         ]
         for widget in self._control_widgets:
             widget.setEnabled(False)
-        self._sync_devices_list()
+        self._nav_to(0)
 
     # ── قسم1: الرئيسية — اسم التطبيق + التطبيقات المرتبطة ────────
     def _build_home_page(self) -> QWidget:
@@ -1758,13 +1873,12 @@ class ControllerWindow(BaseWindow):
             logo.setStyleSheet("font-size: 64px; background: transparent;")
         v.addWidget(logo)
         name_lbl = QLabel("PC-CONTROLR")
-        name_lbl.setObjectName("header")
+        name_lbl.setObjectName("pageTitle")
         name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(name_lbl)
         div = QLabel()
-        div.setObjectName("divider")
-        div.setFixedHeight(3)
-        div.setMinimumWidth(260)
+        div.setObjectName("accentBar")
+        div.setFixedHeight(4)
         v.addWidget(div, 0, Qt.AlignmentFlag.AlignHCenter)
         sub = QLabel("التحكم عن بعد عبر الإنترنت — بلا أي إعدادات")
         sub.setObjectName("hint")
@@ -1777,14 +1891,13 @@ class ControllerWindow(BaseWindow):
         self.devices_list = QListWidget()
         self.devices_list.setMinimumHeight(150)
         self.devices_list.setStyleSheet(
-            "QListWidget{background:#0d1326;color:#e8edf9;"
-            "border:1px solid #26304d;border-radius:13px;padding:5px;}"
+            "QListWidget{background:#0a0b0d;color:#dfe4ec;"
+            "border:1px solid #23262d;border-radius:12px;padding:5px;}"
             "QListWidget::item{padding:11px;border-radius:8px;margin:2px;}"
-            "QListWidget::item:hover{background:#1c2439;}"
-            "QListWidget::item:selected{"
-            "background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
-            "stop:0 #4f46e5,stop:1 #3b82f6);color:white;}")
-        card_glow(self.devices_list, "#3b82f6")
+            "QListWidget::item:hover{background:#17191f;}"
+            "QListWidget::item:selected{background:#10b981;"
+            "color:#062018;font-weight:700;}")
+        card_glow(self.devices_list, "#10b981")
         self.devices_list.itemClicked.connect(self._home_device_clicked)
         v.addWidget(self.devices_list, stretch=1)
         row = QHBoxLayout()
@@ -1879,7 +1992,7 @@ class ControllerWindow(BaseWindow):
         root.addLayout(grid)
 
         apps_box = QGroupBox("التطبيقات المفتوحة على التطبيق الآخر")
-        card_glow(apps_box, "#6366f1")
+        card_glow(apps_box, "#10b981")
         apps = QVBoxLayout(apps_box)
         tools = QHBoxLayout()
         self.refresh_btn = QPushButton("🔄 تحديث القائمة")
@@ -1942,7 +2055,7 @@ class ControllerWindow(BaseWindow):
         page = QWidget()
         v = QVBoxLayout(page)
         title = QLabel("⚙️ قواعد الحظر وحدود الوقت")
-        title.setObjectName("header")
+        title.setObjectName("pageTitle")
         v.addWidget(title)
         hint = QLabel(
             "🚫 حظر: يُغلق فوراً ولن يُفتح مجدداً.\n"
@@ -1964,28 +2077,35 @@ class ControllerWindow(BaseWindow):
         v.addLayout(btns)
         self.rules_list = QListWidget()
         self.rules_list.setStyleSheet(
-            "QListWidget{background:#0d1326;color:#e8edf9;"
-            "border:1px solid #26304d;border-radius:13px;padding:5px;}"
+            "QListWidget{background:#0a0b0d;color:#dfe4ec;"
+            "border:1px solid #23262d;border-radius:12px;padding:5px;}"
             "QListWidget::item{padding:11px;border-radius:8px;margin:2px;}"
-            "QListWidget::item:hover{background:#1c2439;}"
-            "QListWidget::item:selected{"
-            "background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
-            "stop:0 #4f46e5,stop:1 #3b82f6);color:white;}")
-        card_glow(self.rules_list, "#22d3ee")
+            "QListWidget::item:hover{background:#17191f;}"
+            "QListWidget::item:selected{background:#10b981;"
+            "color:#062018;font-weight:700;}")
+        card_glow(self.rules_list, "#10b981")
         v.addWidget(self.rules_list, stretch=1)
         return page
 
     # ── التنقل بين الأقسام ────────────────────────────────────────
+    def _nav_to(self, index: int) -> None:
+        """اختيار قسم من الشريط الجانبي — يزامن التحديد والعرض."""
+        for i, btn in enumerate(getattr(self, "_nav_buttons", []) or []):
+            btn.setChecked(i == index)
+        self.stack.setCurrentIndex(index)
+        if index == 0:
+            self._sync_devices_list()
+        elif index == 2:
+            self._refresh_rules()
+
     def _goto_home(self) -> None:
-        self.stack.setCurrentIndex(0)
-        self._sync_devices_list()
+        self._nav_to(0)
 
     def _goto_control(self) -> None:
-        self.stack.setCurrentIndex(1)
+        self._nav_to(1)
 
     def _goto_rules(self) -> None:
-        self.stack.setCurrentIndex(2)
-        self._refresh_rules()
+        self._nav_to(2)
 
     def _sync_devices_list(self) -> None:
         """تحديث قائمة التطبيقات المرتبطة في الشاشة الرئيسية."""
@@ -2172,9 +2292,8 @@ class ControllerWindow(BaseWindow):
                 elif kind == "event":
                     self._status(f"📱 {a}")
                 elif kind == "updapply":
-                    QMessageBox.warning(
-                        self, "التحديثات",
-                        "❌ فشل تنزيل التحديث — ستُعاد المحاولة تلقائياً لاحقاً.")
+                    self._hide_update_overlay()
+                    self._status("❌ فشل التحديث — ستُعاد المحاولة تلقائياً لاحقاً")
             except Exception as exc:  # noqa: BLE001
                 self._status(f"✘ {exc}")
 
