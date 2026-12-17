@@ -416,6 +416,12 @@ def load_settings() -> dict:
         SETTINGS["blocked_apps"] = []
     if not isinstance(SETTINGS.get("app_limits"), dict):
         SETTINGS["app_limits"] = {}
+    try:
+        SETTINGS["power_delay"] = max(0, min(600,
+                                             int(SETTINGS.get("power_delay")
+                                                 or 30)))
+    except (TypeError, ValueError):
+        SETTINGS["power_delay"] = 30
     return SETTINGS
 
 
@@ -1651,12 +1657,19 @@ class ControllerWindow(BaseWindow):
         delay_row.addWidget(QLabel("سيُنفّذ الإيقاف/الإعادة بعد:"))
         self.delay_spin = QSpinBox()
         self.delay_spin.setRange(0, 600)
-        self.delay_spin.setValue(30)
+        self.delay_spin.setValue(int(SETTINGS.get("power_delay") or 30))
         self.delay_spin.setSuffix(" ثانية")
+        self.delay_spin.setToolTip(
+            "المدة التي ينتظرها ويندوز قبل الإيقاف/الإعادة — تُحفظ تلقائياً")
+        self.delay_spin.valueChanged.connect(self._save_delay)
         delay_row.addWidget(self.delay_spin)
         delay_row.addStretch(1)
         self.cancel_btn = QPushButton("✖ إلغاء الإيقاف المجدول")
         self.cancel_btn.setObjectName("btnCancel")
+        self.cancel_btn.setToolTip(
+            "إلغاء العدّ التنازلي للإيقاف/الإعادة — متى ضغطت «إيقاف التشغيل» "
+            "أو «إعادة التشغيل» يبدأ ويندوز عدّاً قبل الإغلاق، وهذا الزر "
+            "يوقفه. يعمل فقط أثناء وجود عدّ نشط.")
         self.cancel_btn.clicked.connect(self._cancel)
         delay_row.addWidget(self.cancel_btn)
         root.addLayout(delay_row)
@@ -2192,8 +2205,21 @@ class ControllerWindow(BaseWindow):
             return
         cmd = "restart" if restart else "shutdown"
         self._status(f"… إرسال أمر {action}")
-        self._async(lambda: self.relay.request(cmd, {"delay": delay}, timeout=10),
-                    on_ok=lambda d: self._status(f"✔ {d.get('message', 'تم')}"))
+
+        def done(d: dict) -> None:
+            msg = str(d.get("message") or "تم")
+            if delay > 0:
+                msg += (" — بدأ عدّ ويندوز التنازلي الآن؛ ألغِه بزر"
+                        " «✖ إلغاء الإيقاف المجدول»")
+            self._status(f"✔ {msg}")
+
+        self._async(lambda: self.relay.request(cmd, {"delay": delay},
+                                               timeout=10), on_ok=done)
+
+    def _save_delay(self, value: int) -> None:
+        """حفظ مدة التأخير — تبقى كما تركتها بعد إعادة الفتح."""
+        SETTINGS["power_delay"] = int(value)
+        save_settings()
 
     def _cancel(self) -> None:
         if not self._conn_ready():

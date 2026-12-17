@@ -358,6 +358,21 @@ def test_update_ui() -> None:
     check("الانتقال لقسم القواعد", cw.stack.currentIndex() == 2)
     cw._goto_home()
     check("العودة للرئيسية", cw.stack.currentIndex() == 0)
+    cw.delay_spin.setValue(7)
+    check("حفظ مدة التأخير في الإعدادات",
+          app_mod.SETTINGS.get("power_delay") == 7,
+          str(app_mod.SETTINGS.get("power_delay")))
+    app_mod.SETTINGS["power_delay"] = 9999
+    app_mod.save_settings()
+    app_mod.load_settings()
+    check("تطبيع المدة إلى الحد الأقصى600",
+          app_mod.SETTINGS.get("power_delay") == 600,
+          str(app_mod.SETTINGS.get("power_delay")))
+    cw.delay_spin.setValue(30)
+    check("زر الإلغاء المجدول مشروح",
+          bool(app_mod.ControllerWindow.__dict__.get("_cancel"))
+          and "العدّ" in (cw.cancel_btn.toolTip() + cw.delay_spin.toolTip()
+                          or ""))
     check("زر «ربط تطبيق» في الشاشة الرئيسية",
           any("ربط تطبيق" in (cw.devices_list.parentWidget() and "") + b.text()
               for b in cw.findChildren(__import__("PySide6.QtWidgets",
