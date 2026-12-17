@@ -358,6 +358,10 @@ def test_update_ui() -> None:
     check("الانتقال لقسم القواعد", cw.stack.currentIndex() == 2)
     cw._goto_home()
     check("العودة للرئيسية", cw.stack.currentIndex() == 0)
+    check("التصميم الجديد (Aurora) والشعار",
+          "Aurora" in app_mod.STYLESHEET
+          and callable(getattr(app_mod, "logo_pixmap", None))
+          and app_mod.logo_pixmap(32) is not None)
     cw.delay_spin.setValue(7)
     check("حفظ مدة التأخير في الإعدادات",
           app_mod.SETTINGS.get("power_delay") == 7,

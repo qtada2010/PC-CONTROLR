@@ -228,124 +228,227 @@ def protected_images() -> set[str]:
     return PROTECTED_IMAGES | _startup_images()
 
 STYLESHEET = """
-/* ── سمة داكنة عصرية بألوان زاهية ── */
-QWidget { color: #e2e8f0; font-size: 14px; }
-QWidget#mainWindow { background: #0f172a; }
+/* ══════════════════════════════════════════════════════════
+   Aurora Pro — سمة احترافية جديدة: بطاقات، تدرّجات، ظلال
+   ══════════════════════════════════════════════════════════ */
+QWidget { color: #e8edf9; font-size: 14px; }
+QWidget#mainWindow {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #111630, stop:0.45 #0c1120, stop:1 #0a0e1a);
+}
 
+/* ── العناوين: لافتات متدرّجة ── */
 QLabel#header {
-    font-size: 20px; font-weight: bold; color: #f8fafc;
-    border-bottom: 3px solid #3b82f6; padding-bottom: 8px; margin-bottom: 2px;
+    font-size: 21px; font-weight: 800; color: #ffffff;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #6366f1, stop:0.55 #3b82f6, stop:1 #22d3ee);
+    border-radius: 13px; padding: 13px 18px; margin: 4px 0 8px 0;
 }
-QLabel#hint { color: #94a3b8; font-size: 13px; }
-QLabel#status { font-size: 16px; font-weight: bold; padding: 8px 4px; }
-QLabel#line { color: #94a3b8; font-size: 13px; }
+QLabel#divider {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #6366f1, stop:0.5 #22d3ee, stop:1 #8b5cf6);
+    border-radius: 2px; min-height: 3px; max-height: 3px;
+}
+QLabel#hint { color: #93a0bd; font-size: 13px; }
+QLabel#line { color: #93a0bd; font-size: 13px; }
+QLabel#status {
+    font-size: 15px; font-weight: 700; padding: 9px 14px;
+    background: #141b31; border: 1px solid #26304d; border-radius: 10px;
+}
 QLabel#code {
-    font-size: 46px; font-weight: bold; font-family: Consolas, 'Courier New', monospace;
-    background: #0b1220; border: 2px dashed #f59e0b; border-radius: 14px;
-    padding: 16px; color: #fbbf24;
-    selection-background-color: #3b82f6; selection-color: white;
+    font-size: 46px; font-weight: 800;
+    font-family: Consolas, 'Courier New', monospace;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #141b31, stop:1 #0d1326);
+    border: 2px dashed #f59e0b; border-radius: 16px;
+    padding: 18px; color: #fbbf24;
+    selection-background-color: #6366f1; selection-color: white;
 }
 
+/* ── البطاقات (QGroupBox) ── */
 QGroupBox {
-    font-weight: bold; color: #7dd3fc; background: #1e293b;
-    border: 1px solid #334155; border-radius: 12px;
-    margin-top: 14px; padding-top: 18px;
+    font-weight: 800; font-size: 15px; color: #c7d2fe;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #171e33, stop:1 #121829);
+    border: 1px solid #26304d; border-radius: 15px;
+    margin-top: 18px; padding-top: 22px;
 }
-QGroupBox::title { subcontrol-origin: margin; right: 14px; padding: 0 8px; }
+QGroupBox::title {
+    subcontrol-origin: margin; right: 16px; padding: 3px 12px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #22d3ee, stop:1 #38bdf8);
+    color: #062033; border-radius: 9px; font-weight: 800;
+}
 
+/* ── الأزرار: تدرّجات نابضة ── */
 QPushButton {
-    padding: 9px 16px; border-radius: 10px; background: #273449; color: #e2e8f0;
-    border: 1px solid #3b4a61; font-size: 14px;
+    padding: 10px 18px; border-radius: 11px; font-size: 14px;
+    font-weight: 700; color: #e8edf9;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #252e4a, stop:1 #1c2439);
+    border: 1px solid #303b5c;
 }
-QPushButton:hover { background: #31415c; border-color: #4b5e7a; }
-QPushButton:pressed { background: #1b2637; }
-QPushButton:disabled { background: #16202f; color: #5b6b80; border-color: #22304a; }
-
+QPushButton:hover {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #2d3859, stop:1 #232c46);
+    border-color: #46538210;
+}
+QPushButton:pressed { background: #161d30; }
+QPushButton:disabled {
+    background: #141a2b; color: #55617e; border: 1px solid #1e2740;
+}
 QPushButton#big {
-    font-size: 15px; font-weight: bold; padding: 16px; min-height: 58px; border: none;
+    font-size: 16px; font-weight: 800; padding: 18px;
+    min-height: 60px; border: none;
 }
-QPushButton#btnLock { background: #f59e0b; color: #1c1917; border: none; font-weight: bold; }
-QPushButton#btnLock:hover { background: #fbbf24; }
-QPushButton#btnLock:pressed { background: #d97706; }
-QPushButton#btnApps { background: #8b5cf6; color: white; border: none; font-weight: bold; }
-QPushButton#btnApps:hover { background: #a78bfa; }
-QPushButton#btnApps:pressed { background: #7c3aed; }
-QPushButton#btnShutdown { background: #ef4444; color: white; border: none; font-weight: bold; }
-QPushButton#btnShutdown:hover { background: #f87171; }
-QPushButton#btnShutdown:pressed { background: #dc2626; }
-QPushButton#btnRestart { background: #14b8a6; color: #042f2e; border: none; font-weight: bold; }
-QPushButton#btnRestart:hover { background: #2dd4bf; }
-QPushButton#btnRestart:pressed { background: #0d9488; }
-QPushButton#btnCancel { background: #334155; color: #cbd5e1; }
-QPushButton#btnCancel:hover { background: #475569; }
+QPushButton#btnLock {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #fbbf24, stop:1 #d97706);
+    color: #2a1d02; border: none;
+}
+QPushButton#btnLock:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #fcd34d, stop:1 #f59e0b); }
+QPushButton#btnApps {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #a78bfa, stop:1 #7c3aed);
+    color: white; border: none;
+}
+QPushButton#btnApps:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #c4b5fd, stop:1 #8b5cf6); }
+QPushButton#btnShutdown {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #fb7185, stop:1 #dc2626);
+    color: white; border: none;
+}
+QPushButton#btnShutdown:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #fda4af, stop:1 #ef4444); }
+QPushButton#btnRestart {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #2dd4bf, stop:1 #0d9488);
+    color: #042f2e; border: none;
+}
+QPushButton#btnRestart:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #5eead4, stop:1 #14b8a6); }
 QPushButton#btnRefresh, QPushButton#primary {
-    background: #3b82f6; color: white; border: none; font-weight: bold;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #6366f1, stop:1 #3b82f6);
+    color: white; border: none;
 }
-QPushButton#btnRefresh:hover, QPushButton#primary:hover { background: #60a5fa; }
-QPushButton#btnRefresh:pressed, QPushButton#primary:pressed { background: #2563eb; }
-QPushButton#btnKill { background: #e11d48; color: white; border: none; font-weight: bold; }
-QPushButton#btnKill:hover { background: #fb7185; }
-QPushButton#btnKill:pressed { background: #be123c; }
-QPushButton#btnGhost { background: transparent; }
-QPushButton#btnGhost:hover { background: #273449; }
-
+QPushButton#btnRefresh:hover, QPushButton#primary:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #818cf8, stop:1 #60a5fa);
+}
+QPushButton#btnRefresh:pressed, QPushButton#primary:pressed { background: #4338ca; }
+QPushButton#btnKill {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #fb7185, stop:1 #e11d48);
+    color: white; border: none;
+}
+QPushButton#btnKill:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #fda4af, stop:1 #f43f5e); }
+QPushButton#btnCancel {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #334155, stop:1 #1e293b);
+    color: #cbd5e1; border: 1px solid #475569;
+}
+QPushButton#btnCancel:hover { background: #3b4a63; }
+QPushButton#btnGhost { background: transparent; border: 1px solid transparent; }
+QPushButton#btnGhost:hover { background: #1c2439; border-color: #303b5c; }
 QPushButton#danger {
-    background: #3f1d24; color: #fca5a5; border: 1px solid #7f2d3a; font-weight: bold;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #3f1d24, stop:1 #2e1218);
+    color: #fca5a5; border: 1px solid #7f2d3a; font-weight: 800;
 }
 QPushButton#danger:hover { background: #52222c; border-color: #a03448; }
 
 QPushButton#roleAgent, QPushButton#roleCtrl {
-    font-size: 16px; font-weight: bold; padding: 26px; min-height: 70px;
-    background: #1e293b; border: 2px solid #334155; color: #f1f5f9; border-radius: 14px;
+    font-size: 17px; font-weight: 800; padding: 28px; min-height: 74px;
+    color: #f4f7ff; border-radius: 16px; border: 2px solid #303b5c;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #1a2138, stop:1 #141b31);
 }
-QPushButton#roleAgent:hover { border-color: #3b82f6; background: #17233f; }
-QPushButton#roleCtrl:hover { border-color: #14b8a6; background: #0f2b2a; }
+QPushButton#roleAgent:hover {
+    border-color: #6366f1;
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #242c52, stop:1 #1a2138);
+}
+QPushButton#roleCtrl:hover {
+    border-color: #22d3ee;
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #17304a, stop:1 #142233);
+}
 
 QPushButton#btnLock:disabled, QPushButton#btnApps:disabled,
 QPushButton#btnShutdown:disabled, QPushButton#btnRestart:disabled,
 QPushButton#btnKill:disabled, QPushButton#btnRefresh:disabled,
 QPushButton#primary:disabled, QPushButton#danger:disabled {
-    background: #1e293b; color: #64748b; border: 1px solid #2a3a52;
+    background: #161d30; color: #55617e; border: 1px solid #1e2740;
 }
 
+/* ── الحقول ── */
 QLineEdit, QSpinBox, QComboBox {
-    padding: 8px 10px; border: 1px solid #3b4a61; border-radius: 9px;
-    background: #0b1220; color: #f1f5f9; min-height: 22px;
-    selection-background-color: #3b82f6; selection-color: white;
+    padding: 9px 12px; border: 1.5px solid #2a3452; border-radius: 11px;
+    background: #0d1326; color: #f1f5f9; min-height: 22px;
+    selection-background-color: #6366f1; selection-color: white;
 }
-QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border-color: #3b82f6; }
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border-color: #6366f1; }
 QComboBox::drop-down { border: none; width: 26px; }
 QComboBox QAbstractItemView {
-    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
-    selection-background-color: #3b82f6; selection-color: white; outline: none;
+    background: #171e33; color: #e8edf9; border: 1px solid #303b5c;
+    selection-background-color: #4f46e5; selection-color: white;
+    outline: none; border-radius: 8px;
 }
 QSpinBox::up-button, QSpinBox::down-button {
-    width: 18px; background: #273449; border: none; border-radius: 4px;
+    width: 18px; background: #252e4a; border: none; border-radius: 5px;
 }
 
+/* ── الجداول ── */
 QTableWidget {
-    border: 1px solid #334155; border-radius: 10px; gridline-color: #273449;
-    background: #0b1220; color: #e2e8f0; alternate-background-color: #111a2c;
+    border: 1px solid #26304d; border-radius: 13px;
+    gridline-color: #1e2740; background: #0d1326; color: #e8edf9;
+    alternate-background-color: #121931;
 }
-QTableWidget::item { padding: 4px 6px; }
-QTableWidget::item:selected { background: #2563eb; color: white; }
+QTableWidget::item { padding: 6px 8px; }
+QTableWidget::item:selected { background: #4f46e5; color: white; }
 QHeaderView::section {
-    background: #1e293b; color: #cbd5e1; padding: 8px; border: none;
-    border-bottom: 2px solid #3b82f6; font-weight: bold;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #1c2439, stop:1 #161d30);
+    color: #a5b4fc; padding: 9px; border: none;
+    border-bottom: 2px solid #6366f1; font-weight: 800;
 }
 
-QDialog, QMessageBox { background: #1e293b; color: #e2e8f0; }
-QMessageBox QLabel { color: #e2e8f0; background: transparent; }
-QToolTip { background: #334155; color: #f1f5f9; border: 1px solid #475569; padding: 4px 8px; }
-QMenu { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; padding: 4px; }
-QMenu::item { padding: 7px 26px 7px 14px; border-radius: 6px; margin: 2px 4px; }
-QMenu::item:selected { background: #3b82f6; }
-QScrollBar:vertical { background: #0f172a; width: 12px; border: none; }
-QScrollBar::handle:vertical { background: #334155; border-radius: 6px; min-height: 30px; }
-QScrollBar::handle:vertical:hover { background: #475569; }
-QScrollBar:horizontal { background: #0f172a; height: 12px; border: none; }
-QScrollBar::handle:horizontal { background: #334155; border-radius: 6px; min-width: 30px; }
+/* ── النوافذ والقوائم ── */
+QDialog, QMessageBox {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #171e33, stop:1 #121829);
+    color: #e8edf9;
+}
+QMessageBox QLabel { color: #e8edf9; background: transparent; }
+QToolTip {
+    background: #1c2439; color: #dbe3f7; border: 1px solid #3d4a73;
+    padding: 6px 10px; border-radius: 7px; font-size: 13px;
+}
+QMenu {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #171e33, stop:1 #121829);
+    color: #e8edf9; border: 1px solid #303b5c; padding: 6px;
+    border-radius: 10px;
+}
+QMenu::item { padding: 8px 28px 8px 16px; border-radius: 7px; margin: 2px 5px; }
+QMenu::item:selected {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #4f46e5, stop:1 #3b82f6);
+    color: white;
+}
+QMenu::separator { background: #26304d; height: 1px; margin: 5px 8px; }
+
+/* ── أشرطة التمرير ── */
+QScrollBar:vertical { background: #0a0e1a; width: 12px; border: none; }
+QScrollBar::handle:vertical {
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #4f46e5, stop:1 #3b82f6);
+    border-radius: 6px; min-height: 30px;
+}
+QScrollBar::handle:vertical:hover { background: #818cf8; }
+QScrollBar:horizontal { background: #0a0e1a; height: 12px; border: none; }
+QScrollBar::handle:horizontal {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #4f46e5, stop:1 #3b82f6);
+    border-radius: 6px; min-width: 30px;
+}
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 """
 
 
@@ -494,6 +597,47 @@ def make_app_icon() -> QIcon:
     p.drawRect(27, 44, 10, 5)
     p.end()
     return QIcon(pix)
+
+
+# ── أدوات التصميم الجديد: الشعار والظلال الملوّنة ─────────────
+try:
+    from PySide6.QtGraphicsEffects import QGraphicsDropShadowEffect
+except ImportError:                      # إصدارات PySide6 الأقدم
+    from PySide6.QtWidgets import QGraphicsDropShadowEffect
+
+
+def app_logo_path() -> str:
+    """مسار شعار التطبيق (مجمّع داخل الـEXE أو مجلد assets)."""
+    if getattr(sys, "frozen", False):
+        base = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    else:
+        base = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base, "assets", "icon.png")
+
+
+def logo_pixmap(size: int = 96) -> QPixmap | None:
+    """شعار التطبيق بالحجم المطلوب — None إن لم يتوفّر."""
+    path = app_logo_path()
+    if not os.path.exists(path):
+        return None
+    pix = QPixmap(path)
+    if pix.isNull():
+        return None
+    return pix.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
+                      Qt.TransformationMode.SmoothTransformation)
+
+
+def card_glow(widget, color: str = "#6366f1", radius: int = 36,
+              dy: int = 6) -> None:
+    """ظل ملوّن ناعم خلف البطاقات — عمق ومظهر احترافي."""
+    try:
+        eff = QGraphicsDropShadowEffect(widget)
+        eff.setColor(QColor(color))
+        eff.setBlurRadius(radius)
+        eff.setOffset(0, dy)
+        widget.setGraphicsEffect(eff)
+    except Exception:
+        pass
 
 
 def create_tray(owner: QWidget, on_open, on_quit):
@@ -1179,7 +1323,23 @@ class AgentWindow(BaseWindow):
         hint.setObjectName("hint")
         hint.setWordWrap(True)
         root.addWidget(hint)
-        root.addSpacing(6)
+        root.addSpacing(4)
+
+        alogo = QLabel()
+        alogo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        apix = logo_pixmap(64)
+        if apix is not None:
+            alogo.setPixmap(apix)
+        else:
+            alogo.setText("🖥️")
+            alogo.setStyleSheet("font-size: 44px; background: transparent;")
+        root.addWidget(alogo)
+        adiv = QLabel()
+        adiv.setObjectName("divider")
+        adiv.setFixedHeight(3)
+        adiv.setMinimumWidth(220)
+        root.addWidget(adiv, 0, Qt.AlignmentFlag.AlignHCenter)
+        root.addSpacing(4)
 
         code_title = QLabel("رمز الاتصال:")
         code_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1190,6 +1350,7 @@ class AgentWindow(BaseWindow):
         self.code_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.code_lbl.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse)
+        card_glow(self.code_lbl, "#f59e0b", 48, 0)
         root.addWidget(self.code_lbl)
 
         copy_row = QHBoxLayout()
@@ -1586,31 +1747,51 @@ class ControllerWindow(BaseWindow):
     def _build_home_page(self) -> QWidget:
         page = QWidget()
         v = QVBoxLayout(page)
-        v.addSpacing(8)
+        v.addSpacing(4)
+        logo = QLabel()
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lpix = logo_pixmap(96)
+        if lpix is not None:
+            logo.setPixmap(lpix)
+        else:
+            logo.setText("🖥️")
+            logo.setStyleSheet("font-size: 64px; background: transparent;")
+        v.addWidget(logo)
         name_lbl = QLabel("PC-CONTROLR")
         name_lbl.setObjectName("header")
         name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(name_lbl)
+        div = QLabel()
+        div.setObjectName("divider")
+        div.setFixedHeight(3)
+        div.setMinimumWidth(260)
+        v.addWidget(div, 0, Qt.AlignmentFlag.AlignHCenter)
         sub = QLabel("التحكم عن بعد عبر الإنترنت — بلا أي إعدادات")
         sub.setObjectName("hint")
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(sub)
-        v.addSpacing(16)
+        v.addSpacing(14)
         linked = QLabel("التطبيقات المرتبطة:")
         linked.setObjectName("line")
         v.addWidget(linked)
         self.devices_list = QListWidget()
         self.devices_list.setMinimumHeight(150)
         self.devices_list.setStyleSheet(
-            "QListWidget{background:#0f172a;color:#e2e8f0;"
-            "border:1px solid #334155;border-radius:8px;padding:4px;}"
-            "QListWidget::item{padding:9px;border-radius:6px;}"
-            "QListWidget::item:selected{background:#1d4ed8;}")
+            "QListWidget{background:#0d1326;color:#e8edf9;"
+            "border:1px solid #26304d;border-radius:13px;padding:5px;}"
+            "QListWidget::item{padding:11px;border-radius:8px;margin:2px;}"
+            "QListWidget::item:hover{background:#1c2439;}"
+            "QListWidget::item:selected{"
+            "background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+            "stop:0 #4f46e5,stop:1 #3b82f6);color:white;}")
+        card_glow(self.devices_list, "#3b82f6")
         self.devices_list.itemClicked.connect(self._home_device_clicked)
         v.addWidget(self.devices_list, stretch=1)
         row = QHBoxLayout()
         link_btn = QPushButton("🔗 ربط تطبيق")
         link_btn.setObjectName("primary")
+        link_btn.setFixedHeight(48)
+        link_btn.setStyleSheet("font-size: 16px; font-weight: 800;")
         link_btn.setToolTip(
             "أدخل الرمز ال6 أرقام الظاهر على التطبيق الآخر — مرة واحدة فقط")
         link_btn.clicked.connect(self._pair_new)
@@ -1698,6 +1879,7 @@ class ControllerWindow(BaseWindow):
         root.addLayout(grid)
 
         apps_box = QGroupBox("التطبيقات المفتوحة على التطبيق الآخر")
+        card_glow(apps_box, "#6366f1")
         apps = QVBoxLayout(apps_box)
         tools = QHBoxLayout()
         self.refresh_btn = QPushButton("🔄 تحديث القائمة")
@@ -1782,10 +1964,14 @@ class ControllerWindow(BaseWindow):
         v.addLayout(btns)
         self.rules_list = QListWidget()
         self.rules_list.setStyleSheet(
-            "QListWidget{background:#0f172a;color:#e2e8f0;"
-            "border:1px solid #334155;border-radius:8px;padding:4px;}"
-            "QListWidget::item{padding:9px;border-radius:6px;}"
-            "QListWidget::item:selected{background:#1d4ed8;}")
+            "QListWidget{background:#0d1326;color:#e8edf9;"
+            "border:1px solid #26304d;border-radius:13px;padding:5px;}"
+            "QListWidget::item{padding:11px;border-radius:8px;margin:2px;}"
+            "QListWidget::item:hover{background:#1c2439;}"
+            "QListWidget::item:selected{"
+            "background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+            "stop:0 #4f46e5,stop:1 #3b82f6);color:white;}")
+        card_glow(self.rules_list, "#22d3ee")
         v.addWidget(self.rules_list, stretch=1)
         return page
 
