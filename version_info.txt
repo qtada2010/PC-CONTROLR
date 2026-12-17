@@ -9,12 +9,12 @@ VSVersionInfo(
     subtype=0x0,
     date=(0, 0)
   ),
-  [
+  kids=[
     StringFileInfo(
-      [
+      kids=[
         StringTable(
           '040904B0',
-          [
+          kids=[
             StringStruct('CompanyName', 'PC-CONTROLR'),
             StringStruct('FileDescription', 'PC-CONTROLR Remote Control'),
             StringStruct('FileVersion', '1.1.0.0'),
@@ -26,6 +26,10 @@ VSVersionInfo(
         )
       ]
     ),
-    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+    VarFileInfo(
+      kids=[
+        VarStruct('Translation', [1033, 1200])
+      ]
+    )
   ]
 )
