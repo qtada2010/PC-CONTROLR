@@ -379,7 +379,10 @@ def test_update_ui() -> None:
     check("الاختيار محفوظ بعد التحديث",
           cb.currentData() == "b.exe", str(cb.currentData()))
     iss = open("build_installer.iss", encoding="utf-8").read()
-    check("المُثبّت يسأل عن مجلد الحفظ", "DisableDirPage" not in iss)
+    check("المُثبّت يسأل عن مجلد الحفظ", "DisableDirPage=no" in iss)
+    check("تنظيف ملفات التحديث العالقة",
+          callable(getattr(app_mod, "_cleanup_stale_updates", None)))
+    app_mod._cleanup_stale_updates()     # تنفيذ فعلي بلا خطأ
     upd_src = open("updater.py", encoding="utf-8").read()
     check("سكربت التحديث يحمي الحروف غير الإنجليزية",
           "chcp 65001" in upd_src and "_short_path" in upd_src)
