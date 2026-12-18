@@ -25,7 +25,7 @@ import tempfile
 import time
 import urllib.request
 
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.5.0"
 REPO = "qtada2010/PC-CONTROLR"
 ASSET = "PC-CONTROLR.exe"                # الوضع المحمول (ملف واحد)
 ASSET_SETUP = "PC-CONTROLR-Setup.exe"    # الوضع المثبّت (مُثبّت صامت)

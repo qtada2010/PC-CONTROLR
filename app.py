@@ -27,6 +27,7 @@ import platform
 import queue
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -494,26 +495,28 @@ _SETTINGS_PATH: str | None = None
 
 
 def settings_path() -> str:
-    """ملف الإعدادات: بجانب البرنامج إن كان قابلاً للكتابة،
-    وإلا في مجلد بيانات المستخدم — كي لا تضيع الارتباطات أبداً."""
+    """المسار ثابت دائماً في مجلد بيانات المستخدم (LOCALAPPDATA) — لا
+    يتأثر بمجلد التثبيت أو التحديث، فيبقى الارتباط وكلمة المرور للإطلاق."""
     global _SETTINGS_PATH
     if _SETTINGS_PATH:
         return _SETTINGS_PATH
-    primary = os.path.join(app_dir(), SETTINGS_NAME)
+    if not getattr(sys, "frozen", False):
+        _SETTINGS_PATH = os.path.join(app_dir(), SETTINGS_NAME)   # تطوير
+        return _SETTINGS_PATH
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    folder = os.path.join(base, "PC-CONTROLR")
     try:
-        probe = primary + ".probe"
-        with open(probe, "w", encoding="utf-8"):
-            pass
-        os.remove(probe)
-        _SETTINGS_PATH = primary
+        os.makedirs(folder, exist_ok=True)
+        _SETTINGS_PATH = os.path.join(folder, SETTINGS_NAME)
     except OSError:
-        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-        folder = os.path.join(base, "PC-CONTROLR")
+        _SETTINGS_PATH = os.path.join(app_dir(), SETTINGS_NAME)
+    # ترحيل الملف القديم (بجانب البرنامج) حتى لا يضيع الارتباط
+    legacy = os.path.join(app_dir(), SETTINGS_NAME)
+    if not os.path.exists(_SETTINGS_PATH) and os.path.exists(legacy):
         try:
-            os.makedirs(folder, exist_ok=True)
-            _SETTINGS_PATH = os.path.join(folder, SETTINGS_NAME)
+            shutil.copy2(legacy, _SETTINGS_PATH)
         except OSError:
-            _SETTINGS_PATH = primary
+            pass
     return _SETTINGS_PATH
 
 
@@ -1071,10 +1074,19 @@ def _rule_name(params: dict) -> str:
     return str(params.get("name") or "").strip().lower()
 
 
-def list_installed_apps() -> list[dict]:
-    """كل التطبيقات المثبّتة على الجهاز: اختصارات ابدأ + سجل الإزالة."""
+_INSTALLED_CACHE: list[dict] | None = None
+_INSTALLED_TS: float = 0.0
+
+
+def list_installed_apps(force: bool = False) -> list[dict]:
+    """كل التطبيقات المثبّتة على الجهاز: اختصارات ابدأ + سجل الإزالة.
+    النتيجة مخزّنة 10 ثوانٍ (force يتجاهل الكاش — للفحص اليدوي)."""
+    global _INSTALLED_CACHE, _INSTALLED_TS
     if not IS_WINDOWS:
         return []                      # على أنظمة أخرى: المفتوحة فقط تكفي
+    if (not force and _INSTALLED_CACHE is not None
+            and time.time() - _INSTALLED_TS < 10.0):
+        return list(_INSTALLED_CACHE)
     out_file = os.path.join(tempfile.gettempdir(),
                             f"pcctrl-apps-{os.getpid()}.json")
     script = r"""
@@ -1132,13 +1144,15 @@ if(-not $json){$json='[]'}
         if proc and proc not in seen:
             seen.add(proc)
             apps.append({"name": name or proc, "proc": proc})
+    _INSTALLED_CACHE = apps
+    _INSTALLED_TS = time.time()
     return apps
 
 
-def merge_all_apps() -> list[dict]:
+def merge_all_apps(force: bool = False) -> list[dict]:
     """كل تطبيقات الجهاز: المثبّتة + المفتوحة — بدون تكرار حسب التنفيذ."""
     seen: dict[str, dict] = {}
-    for app in list_installed_apps():
+    for app in list_installed_apps(force=force):
         proc = str(app.get("proc") or "").lower()
         if proc and proc not in seen:
             seen[proc] = {"name": str(app.get("name") or proc), "proc": proc}
@@ -1165,9 +1179,9 @@ def handle_command(cmd: str, params: dict) -> dict:
     if cmd == "list_processes":
         return {"processes": list_processes()}
     if cmd == "list_all_apps":
-        return {"apps": merge_all_apps()}
+        return {"apps": merge_all_apps(force=bool(params.get("force")))}
     if cmd == "list_installed":
-        return {"apps": list_installed_apps()}
+        return {"apps": list_installed_apps(force=bool(params.get("force")))}
     if cmd == "kill":
         return kill_process(params)
     if cmd == "close_user_apps":
@@ -1260,6 +1274,12 @@ class BaseWindow(QWidget):
         self._tray_note = False
         self._upd_overlay = None
         self._lock_overlay = None
+        # تحديث تلقائي كل 3 ثوانٍ لما يظهر التطبيقات أو القوائم
+        self._auto_timer = QTimer(self)
+        self._auto_timer.setInterval(3000)
+        if hasattr(self, "_auto_refresh"):     # للنافذة المتحكِّمة فقط
+            self._auto_timer.timeout.connect(self._auto_refresh)
+        self._auto_timer.start()
         # خلفية متحركة خلف كل المحتوى (تفاعل دائم حتى بلا ضغط)
         self._bg = AnimatedBackground(self)
         self._bg.lower()
@@ -2560,26 +2580,67 @@ class ControllerWindow(BaseWindow):
     def _goto_rules(self) -> None:
         self._nav_to(5)
 
-    def _fill_app_combo(self, combo: QComboBox) -> None:
-        """جلب التطبيقات المفتوحة إلى قائمة صفحة الحظر/القاعدة."""
+    def _fill_app_combo(self, combo: QComboBox, quiet: bool = False) -> None:
+        """جلب كل تطبيقات الجهاز — مع الحفاظ على الاختيار الحالي.
+        quiet=True يستخدمه التحديث التلقائي (بدون رسائل)."""
         if not self._conn_ready():
-            self._status("لا يوجد تطبيق مربوط — اضغط «🔗 ربط تطبيق» أولاً")
+            if not quiet:
+                self._status("لا يوجد تطبيق مربوط — اضغط «🔗 ربط تطبيق» أولاً")
             return
-        self._status("… جاري جلب كل تطبيقات الكمبيوتر")
+        if getattr(self, "_app_loading", False):
+            return
+        self._app_loading = True
+        if not quiet:
+            self._status("… جاري جلب كل تطبيقات الكمبيوتر")
 
         def got(data: dict) -> None:
-            combo.clear()
-            for app in (data.get("apps") or []):
-                proc = str(app.get("proc") or "").strip().lower()
-                if not proc:
-                    continue
-                combo.addItem(f"{app.get('name', proc)}   ({proc})", proc)
-            if combo.count() == 0:
-                combo.addItem("— لا توجد تطبيقات —", None)
-            self._status(f"✔ جاهز — {combo.count()} تطبيقاً على الجهاز")
+            self._app_loading = False
+            self._rebuild_app_combo(combo, data.get("apps") or [])
+            if not quiet:
+                self._status(f"✔ جاهز — {combo.count()} تطبيقاً على الجهاز")
 
-        self._async(lambda: self.relay.request("list_all_apps", timeout=45),
-                    on_ok=got)
+        def bad(msg: str) -> None:
+            self._app_loading = False
+            if not quiet:
+                self._status(f"تعذر جلب التطبيقات: {msg}")
+
+        # اليدوي/فتح الصفحة = فحص جديد (force)؛ التلقائي = كاش 10 ثوانٍ
+        force = not quiet
+        self._async(
+            lambda: self.relay.request(
+                "list_all_apps", {"force": force}, timeout=45),
+            on_ok=got, on_err=bad)
+
+    def _rebuild_app_combo(self, combo: QComboBox, apps: list) -> None:
+        """إعادة بناء قائمة التطبيقات دون فقدان الاختيار الحالي."""
+        cur = combo.currentData()
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem("— اختر تطبيقاً —", None)
+        for app in apps:
+            proc = str(app.get("proc") or "").strip().lower()
+            if not proc:
+                continue
+            combo.addItem(f"{app.get('name', proc)}   ({proc})", proc)
+        if combo.count() == 1:
+            combo.addItem("— لا توجد تطبيقات —", None)
+        if cur is not None:
+            i = combo.findData(cur)
+            if i >= 0:
+                combo.setCurrentIndex(i)
+        combo.blockSignals(False)
+
+    def _auto_refresh(self) -> None:
+        """كل 3 ثوانٍ: تحديث القائمة/الصفحة المفتوحة تلقائياً."""
+        if not self._conn_ready():
+            return
+        row = self.stack.currentIndex()
+        if row == 3 and not self.block_combo.view().isVisible():
+            self._fill_app_combo(self.block_combo, quiet=True)
+        elif row == 4 and not self.limit_combo.view().isVisible():
+            self._fill_app_combo(self.limit_combo, quiet=True)
+        elif row == 5:
+            self._refresh_rules()
 
     def _sync_devices_list(self) -> None:
         """تحديث قائمة التطبيقات المرتبطة في الشاشة الرئيسية."""
