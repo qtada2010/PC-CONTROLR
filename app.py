@@ -994,6 +994,86 @@ def _rule_name(params: dict) -> str:
     return str(params.get("name") or "").strip().lower()
 
 
+def list_installed_apps() -> list[dict]:
+    """كل التطبيقات المثبّتة على الجهاز: اختصارات ابدأ + سجل الإزالة."""
+    if not IS_WINDOWS:
+        return []                      # على أنظمة أخرى: المفتوحة فقط تكفي
+    out_file = os.path.join(tempfile.gettempdir(),
+                            f"pcctrl-apps-{os.getpid()}.json")
+    script = r"""
+$ErrorActionPreference='SilentlyContinue'
+$out=@()
+$sh=New-Object -ComObject WScript.Shell
+foreach($dir in @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs",
+                  "$env:APPDATA\Microsoft\Windows\Start Menu\Programs")){
+  Get-ChildItem -LiteralPath $dir -Recurse -Filter *.lnk -ErrorAction SilentlyContinue |
+    ForEach-Object {
+      try{$t=$sh.CreateShortcut($_.FullName).TargetPath}catch{$t=''}
+      if($t -and $t.ToLower().EndsWith('.exe')){
+        $out+=,@{name=[IO.Path]::GetFileNameWithoutExtension($_.Name);
+                 proc=(Split-Path $t -Leaf).ToLower()}
+      }
+    }
+}
+foreach($root in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+                   'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+                   'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')){
+  Get-ItemProperty -Path "$root\*" -ErrorAction SilentlyContinue |
+    Where-Object {$_.DisplayName} | ForEach-Object {
+      $exe=''
+      if($_.DisplayIcon -and $_.DisplayIcon -match '"?([^"]+?\.exe)'){$exe=$Matches[1]}
+      if(-not $exe -and $_.InstallLocation -and (Test-Path -LiteralPath $_.InstallLocation)){
+        $f=Get-ChildItem -LiteralPath $_.InstallLocation -Filter *.exe -ErrorAction SilentlyContinue |
+           Select-Object -First 1
+        if($f){$exe=$f.FullName}
+      }
+      if($exe){$out+=,@{name=[string]$_.DisplayName;proc=(Split-Path $exe -Leaf).ToLower()}}
+    }
+}
+$json=$out | ConvertTo-Json -Depth3 -Compress
+if(-not $json){$json='[]'}
+[IO.File]::WriteAllText('OUTFILE', $json, [Text.UTF8Encoding]::new($false))
+"""
+    script = script.replace("OUTFILE", out_file)
+    try:
+        _run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+              script], timeout=45)
+        with open(out_file, encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+        os.unlink(out_file)
+    except Exception:
+        return []
+    if isinstance(data, dict):
+        data = [data]
+    seen: set[str] = set()
+    apps: list[dict] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        proc = str(item.get("proc") or "").strip().lower()
+        name = str(item.get("name") or "").strip()
+        if proc and proc not in seen:
+            seen.add(proc)
+            apps.append({"name": name or proc, "proc": proc})
+    return apps
+
+
+def merge_all_apps() -> list[dict]:
+    """كل تطبيقات الجهاز: المثبّتة + المفتوحة — بدون تكرار حسب التنفيذ."""
+    seen: dict[str, dict] = {}
+    for app in list_installed_apps():
+        proc = str(app.get("proc") or "").lower()
+        if proc and proc not in seen:
+            seen[proc] = {"name": str(app.get("name") or proc), "proc": proc}
+    for p in list_processes():
+        proc = str(p.get("proc") or p.get("name") or "").strip().lower()
+        if not proc:
+            continue
+        if proc not in seen:
+            seen[proc] = {"name": str(p.get("name") or proc), "proc": proc}
+    return sorted(seen.values(), key=lambda a: a["name"].lower())
+
+
 def handle_command(cmd: str, params: dict) -> dict:
     if cmd == "ping":
         return ping_info()
@@ -1007,6 +1087,10 @@ def handle_command(cmd: str, params: dict) -> dict:
         return cancel_power()
     if cmd == "list_processes":
         return {"processes": list_processes()}
+    if cmd == "list_all_apps":
+        return {"apps": merge_all_apps()}
+    if cmd == "list_installed":
+        return {"apps": list_installed_apps()}
     if cmd == "kill":
         return kill_process(params)
     if cmd == "close_user_apps":
@@ -2136,6 +2220,7 @@ class ControllerWindow(BaseWindow):
         hint = QLabel(
             "يُغلق التطبيق فوراً ولن يُسمح بفتحه مجدداً — حتى تزيل القاعدة "
             "من «⚙️ القواعد».\n"
+            "القائمة تضم كل تطبيقات الكمبيوتر (المثبّتة والمفتوحة).\n"
             "⚠ احفظ بياناتك أولاً إن كان التطبيق مفتوحاً!")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
@@ -2147,7 +2232,7 @@ class ControllerWindow(BaseWindow):
         self.block_combo.setMinimumWidth(240)
         self.block_combo.addItem("— اضغط «جلب التطبيقات» أولاً —", None)
         row.addWidget(self.block_combo, stretch=1)
-        self.block_fetch = QPushButton("🔄 جلب التطبيقات")
+        self.block_fetch = QPushButton("🔄 كل التطبيقات")
         self.block_fetch.setObjectName("btnRefresh")
         self.block_fetch.clicked.connect(
             lambda: self._fill_app_combo(self.block_combo))
@@ -2187,7 +2272,7 @@ class ControllerWindow(BaseWindow):
         self.limit_combo.setMinimumWidth(240)
         self.limit_combo.addItem("— اضغط «جلب التطبيقات» أولاً —", None)
         row.addWidget(self.limit_combo, stretch=1)
-        self.limit_fetch = QPushButton("🔄 جلب التطبيقات")
+        self.limit_fetch = QPushButton("🔄 كل التطبيقات")
         self.limit_fetch.setObjectName("btnRefresh")
         self.limit_fetch.clicked.connect(
             lambda: self._fill_app_combo(self.limit_combo))
@@ -2345,23 +2430,20 @@ class ControllerWindow(BaseWindow):
         if not self._conn_ready():
             self._status("لا يوجد تطبيق مربوط — اضغط «🔗 ربط تطبيق» أولاً")
             return
-        self._status("… جاري جلب التطبيقات المفتوحة")
+        self._status("… جاري جلب كل تطبيقات الكمبيوتر")
 
         def got(data: dict) -> None:
             combo.clear()
-            seen: set = set()
-            for p in (data.get("processes") or []):
-                key = (p.get("name"), p.get("pid"))
-                if key in seen:
+            for app in (data.get("apps") or []):
+                proc = str(app.get("proc") or "").strip().lower()
+                if not proc:
                     continue
-                seen.add(key)
-                combo.addItem(f"{p.get('name')}   ({p.get('pid')})",
-                              p.get("pid"))
+                combo.addItem(f"{app.get('name', proc)}   ({proc})", proc)
             if combo.count() == 0:
-                combo.addItem("— لا توجد تطبيقات مفتوحة —", None)
-            self._status(f"✔ جاهز — {combo.count()} تطبيقاً")
+                combo.addItem("— لا توجد تطبيقات —", None)
+            self._status(f"✔ جاهز — {combo.count()} تطبيقاً على الجهاز")
 
-        self._async(lambda: self.relay.request("list_processes", timeout=20),
+        self._async(lambda: self.relay.request("list_all_apps", timeout=45),
                     on_ok=got)
 
     def _sync_devices_list(self) -> None:
@@ -2679,13 +2761,13 @@ class ControllerWindow(BaseWindow):
         self.device_combo.setFocus()
 
     def _block_app(self) -> None:
-        pid = self.block_combo.currentData()
-        if pid is None:
+        proc = self.block_combo.currentData()
+        if not proc:
             QMessageBox.information(
                 self, "حظر تطبيق",
-                "اضغط «🔄 جلب التطبيقات» واختر تطبيقاً أولاً.")
+                "اضغط «🔄 كل التطبيقات» واختر تطبيقاً أولاً.")
             return
-        name = self.block_combo.currentText().split("   (")[0].strip()
+        name = str(proc)
         answer = QMessageBox.question(
             self, "حظر تطبيق",
             f"حظر «{name}»؟\n"
@@ -2700,19 +2782,19 @@ class ControllerWindow(BaseWindow):
             return
         self._status(f"… إرسال أمر حظر «{name}»")
         self._async(
-            lambda: self.relay.request("block_app", {"pid": int(pid)},
+            lambda: self.relay.request("block_app", {"name": name},
                                        timeout=15),
             on_ok=lambda d: self._status(
                 f"🚫 تم الحظر: {d.get('blocked', name)} — من «⚙️ القواعد» تزيله"))
 
     def _set_limit(self) -> None:
-        pid = self.limit_combo.currentData()
-        if pid is None:
+        proc = self.limit_combo.currentData()
+        if not proc:
             QMessageBox.information(
                 self, "إضافة قاعدة",
-                "اضغط «🔄 جلب التطبيقات» واختر تطبيقاً أولاً.")
+                "اضغط «🔄 كل التطبيقات» واختر تطبيقاً أولاً.")
             return
-        name = self.limit_combo.currentText().split("   (")[0].strip()
+        name = str(proc)
         minutes = int(self.limit_minutes.value())
         answer = QMessageBox.question(
             self, "حد وقت",
@@ -2727,7 +2809,7 @@ class ControllerWindow(BaseWindow):
             return
         self._async(
             lambda: self.relay.request(
-                "set_limit", {"pid": int(pid), "minutes": minutes},
+                "set_limit", {"name": name, "minutes": minutes},
                 timeout=15),
             on_ok=lambda d: self._status(
                 f"⏱ تم تحديد {d.get('minutes')} دقيقة/يوم لـ"

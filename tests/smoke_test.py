@@ -322,6 +322,16 @@ def test_rules() -> None:
         check("رفض مدة0", False, "نُفذت!")
     except app_mod.CommandError:
         check("رفض مدة0", True)
+    all_apps = app_mod.handle_command("list_all_apps", {})
+    apps = all_apps.get("apps") or []
+    procs = [a.get("proc") for a in apps]
+    check("كل التطبيقات: قائمة موحّدة بلا تكرار",
+          len(apps) > 0 and len(procs) == len(set(procs))
+          and all(a.get("name") and a.get("proc") for a in apps),
+          f"n={len(apps)}")
+    inst = app_mod.handle_command("list_installed", {})
+    check("المثبّتة على ويندوز فقط (هنا فارغة/مدعومة)",
+          isinstance(inst.get("apps"), list))
     app_mod.handle_command("remove_rule", {"name": name})
     rules = app_mod.handle_command("get_rules", {})
     check("إزالة القاعدتين معاً",
