@@ -3289,10 +3289,37 @@ def _start_focus_watcher(app, holder: dict) -> None:
     timer.start()
 
 
+def _cleanup_stale_updates() -> None:
+    """إزالة ملفات التحديث القديمة العالقة (من إصدارات سابقة كان
+    سكربتها يتعطّل بمسارات غير إنجليزية) — أسماء محددة وأقدم من10 دقائق."""
+    now = time.time()
+    try:
+        p = os.path.join(app_dir(), "PC-CONTROLR.update.exe")
+        if os.path.isfile(p) and now - os.path.getmtime(p) > 600:
+            os.remove(p)
+    except OSError:
+        pass
+    try:
+        tmp = tempfile.gettempdir()
+        for name in os.listdir(tmp):
+            if not ((name.startswith("pcctrl-new-") and name.endswith(".exe"))
+                    or (name.startswith("pcctrl-update-") and name.endswith(".bat"))):
+                continue
+            p = os.path.join(tmp, name)
+            try:
+                if now - os.path.getmtime(p) > 600:
+                    os.remove(p)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
 def main() -> int:
     if not _acquire_single_instance():
         return 0                        # نسخة مفتوحة: ركّزناها وخرجنا
     _install_error_hook()               # قبل أي شيء: صمت تام عند أي خطأ
+    _cleanup_stale_updates()            # ملفات تحديث قديمة عالقة من نسخ معطوبة
     try:
         os.remove(EXIT_REQ)             # علم إيقاف قديم من جلسة سابقة
     except OSError:

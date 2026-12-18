@@ -10,6 +10,7 @@ AppVersion=@VERSION@
 AppPublisher=PC-CONTROLR
 DefaultDirName={autopf}\PC-CONTROLR
 DisableProgramGroupPage=yes
+DisableDirPage=no
 OutputBaseFilename=PC-CONTROLR-Setup
 OutputDir=installer-out
 Compression=lzma2
