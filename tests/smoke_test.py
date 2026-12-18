@@ -390,6 +390,42 @@ def test_update_ui() -> None:
     check("دالة الفحص اليدوي جاهزة",
           callable(getattr(cw, "_check_updates_interactive", None))
           and callable(getattr(aw, "_check_updates_interactive", None)))
+    # زر الفتح من المتحكم + بوابة التحديث قبل الربط
+    check("زر فتح الشاشة في المتحكم",
+          getattr(cw, "unlock_btn", None) is not None)
+    r = app_mod.handle_command("unlock", {})
+    check("فتح بلا قفل = رسالة مناسبة",
+          "غير مقفلة" in str(r.get("message", "")), str(r))
+    aw._show_lock_overlay()
+    r = app_mod.handle_command("unlock", {})
+    check("أمر الفتح يعمل أثناء القفل",
+          "تم فتح" in str(r.get("message", "")), str(r))
+    aw._ui_q.put(("unlock", None, None))
+    aw._drain()
+    check("الطبقة انغلقت بأمر المتحكم",
+          aw._lock_overlay is None and not app_mod.LOCK_ACTIVE)
+    saved_p = app_mod.SETTINGS.pop("paired", None)
+    saved_d = app_mod.SETTINGS.pop("devices", None)
+    check("التحديث ينتظر اكتمال الربط", not app_mod._can_apply_update())
+    app_mod.SETTINGS["paired"] = True
+    check("بعد الربط يُسمح بالتحديث", app_mod._can_apply_update())
+    app_mod.SETTINGS.pop("paired", None)
+    if saved_p is not None:
+        app_mod.SETTINGS["paired"] = saved_p
+    if saved_d is None:
+        app_mod.SETTINGS.pop("devices", None)
+    else:
+        app_mod.SETTINGS["devices"] = saved_d
+    aw._run_command("ping", {})
+    check("أول أمر من المتحكم يفعّل التحديث الصامت",
+          app_mod.SETTINGS.get("paired") is True)
+    app_mod.SETTINGS.pop("paired", None)
+    if saved_p is not None:
+        app_mod.SETTINGS["paired"] = saved_p
+    import inspect as _insp
+    import updater as _upd
+    check("حلقة التحديث تقبل بوابة can_apply",
+          "can_apply" in _insp.signature(_upd.updater_loop).parameters)
     # الشاشة الرئيسية + الأقسام + قائمة التطبيقات المرتبطة
     check("الشاشة الرئيسية هي الافتراضية",
           getattr(cw, "stack", None) is not None
