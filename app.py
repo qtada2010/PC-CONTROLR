@@ -428,6 +428,20 @@ QHeaderView::section {
     border-bottom: 2px solid #8b5cf6; font-weight: 700;
 }
 
+/* ── طبقة القفل الرمادية ── */
+QWidget#lockOverlay { background: #26282d; }
+QLabel#lockMsg {
+    font-size: 30px; font-weight: 800; color: #ffffff;
+    background: transparent;
+}
+QLabel#lockSub {
+    font-size: 15px; color: #b8bcc6; background: transparent;
+}
+QLabel#lockErr {
+    font-size: 15px; font-weight: 700; color: #f87171;
+    background: transparent;
+}
+
 /* ── مؤشر التحديث العائم ── */
 QWidget#updateOverlay {
     background: #131319; border: 1px solid #2a2a38; border-radius: 12px;
@@ -692,6 +706,73 @@ class AnimatedBackground(QWidget):
             p.drawEllipse(QPointF(x, y), radius, radius)
 
 
+class LockOverlay(QWidget):
+    """شاشة قفل رمادية غامقة: رسالة + خروج بكلمة مرور (تعمل بلا نت)."""
+
+    def __init__(self, owner):
+        super().__init__(None,
+                        Qt.WindowType.FramelessWindowHint |
+                        Qt.WindowType.WindowStaysOnTopHint)
+        self._owner = owner
+        self.unlocked = False
+        self.setStyleSheet("background:#26282d;")
+
+        v = QVBoxLayout(self)
+        v.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.setSpacing(18)
+        v.setContentsMargins(50, 50, 50, 50)
+
+        logo = QLabel()
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lpix = logo_pixmap(84)
+        if lpix is not None:
+            logo.setPixmap(lpix)
+        else:
+            logo.setText("🔒")
+            logo.setStyleSheet("font-size: 64px; background: transparent;")
+        v.addWidget(logo, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        msg = QLabel("تم غلق الجهاز من قبل الجهاز الاساسي")
+        msg.setObjectName("lockMsg")
+        msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        msg.setWordWrap(True)
+        v.addWidget(msg)
+
+        sub = QLabel(
+            "اضغط زر الخروج وأدخل كلمة مرور الخروج — "
+            "يفتح محلياً فوراً حتى لو انقطع الإنترنت.")
+        sub.setObjectName("lockSub")
+        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sub.setWordWrap(True)
+        v.addWidget(sub)
+
+        self.err_lbl = QLabel("")
+        self.err_lbl.setObjectName("lockErr")
+        self.err_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.err_lbl.hide()
+        v.addWidget(self.err_lbl)
+
+        self.unlock_btn = QPushButton("🔓  الخروج بكلمة مرور")
+        self.unlock_btn.setObjectName("primary")
+        self.unlock_btn.setFixedHeight(54)
+        self.unlock_btn.setStyleSheet("font-size: 17px; font-weight: 800;")
+        self.unlock_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.unlock_btn.clicked.connect(owner._unlock_overlay)
+        v.addWidget(self.unlock_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        foot = QLabel("PC-CONTROLR — حماية الجهاز")
+        foot.setObjectName("hint")
+        foot.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addWidget(foot)
+
+    def closeEvent(self, ev) -> None:
+        # لا يُغلق إلا بعد كلمة المرور الصحيحة
+        if not self.unlocked:
+            ev.ignore()
+            return
+        super().closeEvent(ev)
+
+
 class SpinnerWidget(QWidget):
     """دائرة تحميل صغيرة دوّارة — بديل النوافذ المنبثقة عند التحديث."""
 
@@ -793,13 +874,9 @@ def ping_info() -> dict:
 
 
 def lock_screen() -> dict:
-    if IS_WINDOWS:
-        _run(["rundll32.exe", "user32.dll,LockWorkStation"])
-        return {"message": "تم قفل الشاشة"}
-    code, out, err = _run(["loginctl", "lock-session"])
-    if code != 0:
-        raise CommandError(f"تعذر قفل الشاشة: {(err or out).strip()}")
-    return {"message": "تم قفل الشاشة"}
+    """قفل الشاشة = الطبقة الرمادية للتطبيق تغطي الشاشة وتُفتح بكلمة
+    مرور الخروج محلياً — تعمل حتى عند انقطاع الإنترنت."""
+    return {"message": "تم قفل الشاشة — ستظهر رسالة على الجهاز"}
 
 
 def schedule_power(delay: int, restart: bool) -> dict:
@@ -1182,6 +1259,7 @@ class BaseWindow(QWidget):
         self._force_close = False
         self._tray_note = False
         self._upd_overlay = None
+        self._lock_overlay = None
         # خلفية متحركة خلف كل المحتوى (تفاعل دائم حتى بلا ضغط)
         self._bg = AnimatedBackground(self)
         self._bg.lower()
@@ -1685,6 +1763,59 @@ class AgentWindow(BaseWindow):
             on_probe=lambda: self._enqueue("📩 وصل طلب ربط — انتظر رسالة النجاح في جهاز التحكم"),
         )
 
+    # ── طبقة القفل الرمادية ──────────────────────────────────────
+    def _show_lock_overlay(self) -> None:
+        """تغطية كل الشاشات بطبقة رمادية — فتح محلي بكلمة المرور."""
+        if getattr(self, "_lock_overlay", None) is not None:
+            return
+        from PySide6.QtGui import QGuiApplication
+        ov = LockOverlay(self)
+        geom = None
+        for scr in QGuiApplication.screens():
+            g = scr.geometry()
+            geom = g if geom is None else geom.united(g)
+        if geom is not None:
+            ov.setGeometry(geom)
+        record = SETTINGS.get("exit_password")
+        if not (isinstance(record, dict) and record.get("hash")):
+            ov.unlock_btn.setText("🔓  الخروج (لم تُنشأ كلمة مرور بعد)")
+        ov.show()
+        ov.raise_()
+        ov.activateWindow()
+        ov.unlock_btn.setFocus()
+        self._lock_overlay = ov
+
+    def _unlock_overlay(self) -> None:
+        ov = getattr(self, "_lock_overlay", None)
+        if ov is None:
+            return
+        record = SETTINGS.get("exit_password")
+        if not (isinstance(record, dict) and record.get("hash")):
+            self._close_lock_overlay()
+            self._enqueue("🔓 تم فتح الشاشة")
+            return
+        ov.activateWindow()
+        pwd, ok = QInputDialog.getText(
+            ov, "فتح الشاشة", "أدخل كلمة مرور الخروج:",
+            QLineEdit.EchoMode.Password)
+        if not ok:
+            return
+        if not verify_exit_password(str(pwd), record):
+            ov.err_lbl.setText("كلمة مرور خاطئة ❌ — حاول مرة أخرى")
+            ov.err_lbl.show()
+            return
+        self._close_lock_overlay()
+        self._enqueue("🔓 تم فتح الشاشة بكلمة مرور")
+
+    def _close_lock_overlay(self) -> None:
+        ov = getattr(self, "_lock_overlay", None)
+        if ov is None:
+            return
+        ov.unlocked = True
+        ov.close()
+        ov.deleteLater()
+        self._lock_overlay = None
+
     # ── محرّك الحظر وحدود الوقت (مستمر على الجهاز) ──────────────
     def _start_rules_engine(self) -> None:
         def loop() -> None:
@@ -1793,6 +1924,8 @@ class AgentWindow(BaseWindow):
             save_settings()
 
     def _run_command(self, cmd: str, params: dict) -> dict:
+        if cmd == "lock":
+            self._ui_q.put(("lock", None, None))
         # حماية البيانات: تنبيه قبل أي إجراء خطر على الجهاز
         if cmd in ("shutdown", "restart"):
             try:
@@ -1836,6 +1969,8 @@ class AgentWindow(BaseWindow):
                 else:
                     self.net_lbl.setText("🔁 يعيد الاتصال بالإنترنت...")
                     self.net_lbl.setStyleSheet("color:#a78bfa;")
+            elif kind == "lock":
+                self._show_lock_overlay()
             elif kind == "warn":
                 try:
                     if self._tray is not None:

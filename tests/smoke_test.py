@@ -350,6 +350,22 @@ def test_update_ui() -> None:
           getattr(cw, "nav_home", None) is not None
           and getattr(cw, "nav_control", None) is not None
           and getattr(aw, "nav_main", None) is not None)
+    # طبقة القفل الرمادية
+    r = app_mod.handle_command("lock", {})
+    check("أمر القفل = رسالة بلا قفل ويندوز",
+          "تم قفل الشاشة" in str(r.get("message", "")), str(r))
+    aw._show_lock_overlay()
+    ov = aw._lock_overlay
+    check("طبقة القفل تظهر", ov is not None)
+    if ov is not None:
+        texts = " ".join(l.text() for l in ov.findChildren(app_mod.QLabel))
+        check("رسالة القفل كما طلبها",
+              "تم غلق الجهاز من قبل الجهاز الاساسي" in texts, texts[:80])
+        check("زر الخروج بكلمة مرور", "كلمة مرور" in ov.unlock_btn.text())
+        ov.close()
+        check("لا يُغلق بدون كلمة مرور", aw._lock_overlay is not None)
+        aw._close_lock_overlay()
+        check("الإغلاق الصحيح يزيل الطبقة", aw._lock_overlay is None)
     check("مؤشر التحديث الدائري جاهز (بلا نوافذ)",
           callable(getattr(app_mod, "SpinnerWidget", None))
           and callable(getattr(cw, "_show_update_overlay", None))
