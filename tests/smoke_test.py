@@ -366,6 +366,23 @@ def test_update_ui() -> None:
         check("لا يُغلق بدون كلمة مرور", aw._lock_overlay is not None)
         aw._close_lock_overlay()
         check("الإغلاق الصحيح يزيل الطبقة", aw._lock_overlay is None)
+    # تحديث تلقائي كل 3 ثوانٍ + الحفاظ على الاختيار
+    check("التحديث التلقائي كل 3 ثوانٍ",
+          aw._auto_timer.isActive() and aw._auto_timer.interval() == 3000,
+          f"interval={aw._auto_timer.interval()}")
+    cb = cw.block_combo
+    apps2 = [{"name": "أ", "proc": "a.exe"}, {"name": "ب", "proc": "b.exe"}]
+    cw._rebuild_app_combo(cb, apps2)
+    check("إعادة البناء تملأ القائمة", cb.count() >= 3, str(cb.count()))
+    cb.setCurrentIndex(cb.findData("b.exe"))
+    cw._rebuild_app_combo(cb, apps2)
+    check("الاختيار محفوظ بعد التحديث",
+          cb.currentData() == "b.exe", str(cb.currentData()))
+    iss = open("build_installer.iss", encoding="utf-8").read()
+    check("المُثبّت لا يسأل عن مجلد التثبيت", "DisableDirPage=yes" in iss)
+    fn = open("app.py", encoding="utf-8").read().split("def settings_path")[1][:900]
+    check("الإعدادات في مجلد المستخدم الثابت (يبقى عبر التحديثات)",
+          "LOCALAPPDATA" in fn)
     check("مؤشر التحديث الدائري جاهز (بلا نوافذ)",
           callable(getattr(app_mod, "SpinnerWidget", None))
           and callable(getattr(cw, "_show_update_overlay", None))
