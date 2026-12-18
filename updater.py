@@ -25,7 +25,7 @@ import tempfile
 import time
 import urllib.request
 
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.6.0"
 REPO = "qtada2010/PC-CONTROLR"
 ASSET = "PC-CONTROLR.exe"                # الوضع المحمول (ملف واحد)
 ASSET_SETUP = "PC-CONTROLR-Setup.exe"    # الوضع المثبّت (مُثبّت صامت)
@@ -224,13 +224,18 @@ def check_and_apply() -> bool:
         return False                    # أي خطأ: صمت تام
 
 
-def updater_loop(first_delay: float = 2.0) -> None:
-    """فحص فوري عند فتح البرنامج ثم كل30 دقيقة — للأبد وبدون صوت."""
+def updater_loop(first_delay: float = 2.0, can_apply=None) -> None:
+    """فحص فوري عند فتح البرنامج ثم كل30 دقيقة — للأبد وبدون صوت.
+    can_apply(): بوابة اختيارية — إن أعاد False (قبل اكتمال الربط)
+    يُؤجَّل التحديث ويُعاد الفحص بعد دقيقة — لا نقطع شاشة الربط."""
     if first_delay > 0:
         time.sleep(first_delay)
     while True:
         try:
-            check_and_apply()
+            if can_apply is None or can_apply():
+                check_and_apply()
+                time.sleep(30 * 60)
+            else:
+                time.sleep(60)
         except Exception:
-            pass
-        time.sleep(30 * 60)
+            time.sleep(60)

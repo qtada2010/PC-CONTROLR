@@ -882,6 +882,26 @@ def lock_screen() -> dict:
     return {"message": "تم قفل الشاشة — ستظهر رسالة على الجهاز"}
 
 
+LOCK_ACTIVE: bool = False       # هل الطبقة الرمادية معروضة الآن؟
+
+
+def unlock_screen() -> dict:
+    """فتح الطبقة الرمادية عن بُعد من جهاز التحكم."""
+    if not LOCK_ACTIVE:
+        return {"message": "الشاشة غير مقفلة أصلاً"}
+    return {"message": "تم فتح الشاشة"}
+
+
+def _can_apply_update() -> bool:
+    """بوابة التحديث الصامت: لا يُطبَّق التحديث قبل اكتمال الربط —
+    لا نقطع شاشة الربط أبداً (الفحص اليدوي «🔄 تحديثات» لا يتأثر)."""
+    if SETTINGS.get("paired"):
+        return True
+    if SETTINGS.get("devices"):
+        return True
+    return False
+
+
 def schedule_power(delay: int, restart: bool) -> dict:
     if not IS_WINDOWS:
         raise CommandError("الإيقاف وإعادة التشغيل مدعومان على ويندوز فقط")
@@ -1170,6 +1190,8 @@ def handle_command(cmd: str, params: dict) -> dict:
         return ping_info()
     if cmd == "lock":
         return lock_screen()
+    if cmd == "unlock":
+        return unlock_screen()
     if cmd == "shutdown":
         return schedule_power(params.get("delay", 30), restart=False)
     if cmd == "restart":
@@ -1295,7 +1317,7 @@ class BaseWindow(QWidget):
 
         def run() -> None:
             from updater import updater_loop
-            updater_loop(first_delay=2.0)
+            updater_loop(first_delay=2.0, can_apply=_can_apply_update)
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -1786,6 +1808,7 @@ class AgentWindow(BaseWindow):
     # ── طبقة القفل الرمادية ──────────────────────────────────────
     def _show_lock_overlay(self) -> None:
         """تغطية كل الشاشات بطبقة رمادية — فتح محلي بكلمة المرور."""
+        global LOCK_ACTIVE
         if getattr(self, "_lock_overlay", None) is not None:
             return
         from PySide6.QtGui import QGuiApplication
@@ -1804,6 +1827,7 @@ class AgentWindow(BaseWindow):
         ov.activateWindow()
         ov.unlock_btn.setFocus()
         self._lock_overlay = ov
+        LOCK_ACTIVE = True
 
     def _unlock_overlay(self) -> None:
         ov = getattr(self, "_lock_overlay", None)
@@ -1828,6 +1852,8 @@ class AgentWindow(BaseWindow):
         self._enqueue("🔓 تم فتح الشاشة بكلمة مرور")
 
     def _close_lock_overlay(self) -> None:
+        global LOCK_ACTIVE
+        LOCK_ACTIVE = False
         ov = getattr(self, "_lock_overlay", None)
         if ov is None:
             return
@@ -1944,8 +1970,18 @@ class AgentWindow(BaseWindow):
             save_settings()
 
     def _run_command(self, cmd: str, params: dict) -> dict:
+        # أي أمر وارد = جهاز تحكم مرتبط فعلاً → فعّل التحديث الصامت بعده
+        if not SETTINGS.get("paired"):
+            SETTINGS["paired"] = True
+            save_settings()
         if cmd == "lock":
             self._ui_q.put(("lock", None, None))
+        elif cmd == "unlock":
+            # الحالة تُقرأ قبل وصول الإغلاق إلى خيط الواجهة
+            result = unlock_screen()
+            self._ui_q.put(("unlock", None, None))
+            self._enqueue("✔ فتح الشاشة")
+            return result
         # حماية البيانات: تنبيه قبل أي إجراء خطر على الجهاز
         if cmd in ("shutdown", "restart"):
             try:
@@ -1991,6 +2027,8 @@ class AgentWindow(BaseWindow):
                     self.net_lbl.setStyleSheet("color:#a78bfa;")
             elif kind == "lock":
                 self._show_lock_overlay()
+            elif kind == "unlock":
+                self._close_lock_overlay()
             elif kind == "warn":
                 try:
                     if self._tray is not None:
@@ -2224,7 +2262,7 @@ class ControllerWindow(BaseWindow):
         self._nav_buttons = [self.nav_home, self.nav_control, self.nav_close,
                              self.nav_block, self.nav_limit, self.nav_rules]
         self._control_widgets = [
-            self.lock_btn, self.shutdown_btn, self.restart_btn,
+            self.lock_btn, self.unlock_btn, self.shutdown_btn, self.restart_btn,
             self.cancel_btn, self.delay_spin,
             self.refresh_btn, self.kill_btn, self.clean_btn,
             self.block_combo, self.block_fetch, self.block_btn,
@@ -2280,6 +2318,8 @@ class ControllerWindow(BaseWindow):
         actions.addStretch(1)
         for attr, emoji, cap_text, slot, obj in (
             ("lock_btn", "🔒", "إقفال الشاشة", self._lock, "circLock"),
+            ("unlock_btn", "🔓", "فتح الشاشة",
+             self._unlock_screen, "circLock"),
             ("shutdown_btn", "⏻", "إيقاف التشغيل",
              lambda: self._power(False), "circPower"),
             ("restart_btn", "🔄", "إعادة التشغيل",
@@ -2948,6 +2988,14 @@ class ControllerWindow(BaseWindow):
         self._status("… إرسال أمر قفل الشاشة")
         self._async(lambda: self.relay.request("lock", timeout=10),
                     on_ok=lambda d: self._status(f"✔ {d.get('message', 'تم القفل')}"))
+
+    def _unlock_screen(self) -> None:
+        if not self._conn_ready():
+            return
+        self._status("… إرسال أمر فتح الشاشة")
+        self._async(lambda: self.relay.request("unlock", timeout=10),
+                    on_ok=lambda d: self._status(
+                        f"✔ {d.get('message', 'تم الفتح')}"))
 
     def _focus_table(self) -> None:
         self.table.setFocus()
