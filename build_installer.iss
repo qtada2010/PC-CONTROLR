@@ -1,6 +1,6 @@
 ; ═══════════════════════════════════════════════════════════════
 ;  PC-CONTROLR — مُثبّت ويندوز (يُبنى في GitHub Actions بـ ISCC)
-;  بلا شاشة اختيار المجلد (تثبيت ثابت بنفس المجلد دائماً) + اختصار سطح المكتب + تشغيل تلقائي
+;  يعرض شاشة اختيار مجلد التثبيت + اختصار سطح المكتب + تشغيل تلقائي
 ;  الإصدار يُحقن من updater.APP_VERSION عبر sed في سير العمل
 ; ═══════════════════════════════════════════════════════════════
 [Setup]
@@ -10,7 +10,6 @@ AppVersion=@VERSION@
 AppPublisher=PC-CONTROLR
 DefaultDirName={autopf}\PC-CONTROLR
 DisableProgramGroupPage=yes
-DisableDirPage=yes
 OutputBaseFilename=PC-CONTROLR-Setup
 OutputDir=installer-out
 Compression=lzma2

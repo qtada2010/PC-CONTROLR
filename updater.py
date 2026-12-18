@@ -25,7 +25,7 @@ import tempfile
 import time
 import urllib.request
 
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 REPO = "qtada2010/PC-CONTROLR"
 ASSET = "PC-CONTROLR.exe"                # الوضع المحمول (ملف واحد)
 ASSET_SETUP = "PC-CONTROLR-Setup.exe"    # الوضع المثبّت (مُثبّت صامت)
@@ -135,9 +135,26 @@ def _stage_path(current: str) -> str:
                             f"pcctrl-new-{os.getpid()}.exe")
 
 
+def _short_path(path: str) -> str:
+    """المسار القصير (8.3) ASCII — يمنع تشوّه الحروف العربية/الغير
+    إنجليزية عند قراءة cmd للسكربت (سبب المجلدات الغريبة)."""
+    if os.name != "nt":
+        return path
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
+        n = ctypes.windll.kernel32.GetShortPathNameW(path, buf, 32768)
+        if 0 < n < 32768 and buf.value:
+            return buf.value
+    except Exception:
+        pass
+    return path
+
+
 def _apply_and_exit(new_path: str) -> None:
     """كتابة سكربت التحديث الصامت ثم إنهاء التطبيق فوراً."""
-    current = os.path.abspath(sys.executable)
+    current = _short_path(os.path.abspath(sys.executable))
+    new_path = _short_path(new_path)
     pid = os.getpid()
     bat = os.path.join(tempfile.gettempdir(), f"pcctrl-update-{pid}.bat")
     # موافقة الحارس: خروج شرعي (التطبيق الجديد يُعاد فتحه بالسكربت)
@@ -148,6 +165,7 @@ def _apply_and_exit(new_path: str) -> None:
         pass
     lines = [
         "@echo off",
+        "@chcp 65001 >nul",     # حتى لو تعذّر المسار القصير: UTF-8 سليم
         # انتظر خروج البرنامج الحالي تماماً
         ":wait",
         "timeout /t 1 /nobreak >nul",
